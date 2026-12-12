@@ -9,9 +9,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      - name: Get the reviewed source without initializing unused submodules
+        run: |
+          git clone --depth 1 --branch sports-fast-navigation https://github.com/dwk001/NuvioPlusIPTV.git .
+          test "$(git rev-parse HEAD)" = "bb2cdddc54e5aa05ee58afb33dc6e912532af667"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
