@@ -1,0 +1,36 @@
+name: Shield Sports test
+on:
+  push:
+    branches: [shield-build-332]
+permissions:
+  contents: read
+jobs:
+  shield:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+          cache-dependency-path: vpn-android/native/go.sum
+      - name: Build side-by-side release test APK
+        env:
+          CI_USE_DEBUG_SIGNING: 'true'
+        run: |
+          sdkmanager 'cmake;3.22.1' 'ndk;29.0.14206865'
+          bash gradlew :app:assembleFullRelease -PlivetvTestBuild=true --max-workers=3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Nuvio-Sports-Shield
+          path: app/build/outputs/apk/full/release/*.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Run Sports tests
+        run: bash gradlew :app:testFullDebugUnitTest --tests 'com.nuvio.tv.livetv.sports.SportsAutoplayTest' --tests 'com.nuvio.tv.livetv.sports.SportsGameCardFocusTest' --tests 'com.nuvio.tv.livetv.sports.SportsPagePreparationTest' --max-workers=3
