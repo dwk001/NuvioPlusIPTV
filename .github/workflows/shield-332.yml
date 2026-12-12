@@ -25,7 +25,7 @@ jobs:
         env:
           CI_USE_DEBUG_SIGNING: 'true'
         run: |
-          sdkmanager 'cmake;3.22.1' 'ndk;29.0.14206865'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'ndk;29.0.14206865'
           bash gradlew :app:assembleFullRelease -PlivetvTestBuild=true --max-workers=3
       - uses: actions/upload-artifact@v4
         with:
