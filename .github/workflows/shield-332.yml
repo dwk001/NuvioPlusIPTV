@@ -7,12 +7,12 @@ permissions:
 jobs:
   shield:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 75
     steps:
       - name: Get the reviewed source without initializing unused submodules
         run: |
           git clone --depth 1 --branch sports-fast-navigation https://github.com/dwk001/NuvioPlusIPTV.git .
-          test "$(git rev-parse HEAD)" = "bb2cdddc54e5aa05ee58afb33dc6e912532af667"
+          test "$(git rev-parse HEAD)" = "78140fc1aaee606aa6cd3bbb2f6031fe6acdaaf0"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -29,9 +29,9 @@ jobs:
           bash gradlew :app:assembleFullRelease -PlivetvTestBuild=true --max-workers=3
       - uses: actions/upload-artifact@v4
         with:
-          name: Nuvio-Sports-Shield
+          name: Nuvio-Sports-Combined
           path: app/build/outputs/apk/full/release/*.apk
           if-no-files-found: error
           retention-days: 7
       - name: Run Sports tests
-        run: bash gradlew :app:testFullDebugUnitTest --tests 'com.nuvio.tv.livetv.sports.SportsAutoplayTest' --tests 'com.nuvio.tv.livetv.sports.SportsGameCardFocusTest' --tests 'com.nuvio.tv.livetv.sports.SportsPagePreparationTest' --max-workers=3
+        run: bash gradlew :app:testFullDebugUnitTest --tests 'com.nuvio.tv.livetv.sports.SportsPageCacheTest' --tests 'com.nuvio.tv.livetv.sports.SportsAutoplayTest' --tests 'com.nuvio.tv.livetv.sports.SportsGameCardFocusTest' --tests 'com.nuvio.tv.livetv.sports.SportsPagePreparationTest' --max-workers=3
