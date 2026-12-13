@@ -12,7 +12,7 @@ jobs:
       - name: Get the reviewed source without initializing unused submodules
         run: |
           git clone --depth 1 --branch sports-fast-navigation https://github.com/dwk001/NuvioPlusIPTV.git .
-          test "$(git rev-parse HEAD)" = "277bdfe3185282a01750010f2849e534d848e23a"
+          test "$(git rev-parse HEAD)" = "6a05c32af22629c97298c71d477f561d1fa6cb09"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -40,7 +40,7 @@ jobs:
         continue-on-error: true
         with:
           compression-level: 0
-          name: Nuvio-Backup-Resume
+          name: Nuvio-Adaptive-Guide
           path: app/build/outputs/apk/full/release/*.apk
           if-no-files-found: error
           retention-days: 7
