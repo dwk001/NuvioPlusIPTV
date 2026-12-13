@@ -12,7 +12,7 @@ jobs:
       - name: Get the reviewed source without initializing unused submodules
         run: |
           git clone --depth 1 --branch sports-fast-navigation https://github.com/dwk001/NuvioPlusIPTV.git .
-          test "$(git rev-parse HEAD)" = "78140fc1aaee606aa6cd3bbb2f6031fe6acdaaf0"
+          test "$(git rev-parse HEAD)" = "6571d35d4ec61c29d8f31d9fa9b11db8c4ea8cea"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -21,6 +21,12 @@ jobs:
         with:
           go-version: '1.27.3'
           cache-dependency-path: vpn-android/native/go.sum
+      - name: Configure public Nuvio TV login
+        run: |
+          curl --retry 3 -fsS https://api.nuvio.tv/.well-known/nuvio -o "$RUNNER_TEMP/nuvio.json"
+          jq -e '.backend_url == "https://api.nuvio.tv" and .capabilities.tv_login and (.publishable_key | length > 0)' "$RUNNER_TEMP/nuvio.json"
+          echo 'NUVIO_SUPABASE_URL=https://api.nuvio.tv' >> local.properties
+          jq -r '"NUVIO_SUPABASE_ANON_KEY=" + .publishable_key' "$RUNNER_TEMP/nuvio.json" >> local.properties
       - name: Build side-by-side release test APK
         env:
           CI_USE_DEBUG_SIGNING: 'true'
@@ -29,9 +35,11 @@ jobs:
           bash gradlew :app:assembleFullRelease -PlivetvTestBuild=true --max-workers=3
       - uses: actions/upload-artifact@v4
         with:
-          name: Nuvio-Sports-Combined
+          name: Nuvio-Sports-Resume
           path: app/build/outputs/apk/full/release/*.apk
           if-no-files-found: error
           retention-days: 7
       - name: Run Sports tests
+        env:
+          JAVA_TOOL_OPTIONS: "-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2"
         run: bash gradlew :app:testFullDebugUnitTest --tests 'com.nuvio.tv.livetv.sports.SportsPageCacheTest' --tests 'com.nuvio.tv.livetv.sports.SportsAutoplayTest' --tests 'com.nuvio.tv.livetv.sports.SportsGameCardFocusTest' --tests 'com.nuvio.tv.livetv.sports.SportsPagePreparationTest' --max-workers=3
