@@ -12,7 +12,7 @@ jobs:
       - name: Get the reviewed source without initializing unused submodules
         run: |
           git clone --depth 1 --branch sports-fast-navigation https://github.com/dwk001/NuvioPlusIPTV.git .
-          test "$(git rev-parse HEAD)" = "5056f9ab0a09c545992293156ab4e3f738cec3d6"
+          test "$(git rev-parse HEAD)" = "240f945669cc2c5b0bc12d5b2608dea1309aec3b"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -36,11 +36,11 @@ jobs:
           bash gradlew :app:assembleFullRelease -PlivetvTestBuild=true --max-workers=3 --build-cache
       - uses: actions/upload-artifact@v4
         with:
-          name: Nuvio-Detailed-Rows
+          name: Nuvio-Guide-Performance
           path: app/build/outputs/apk/full/release/*.apk
           if-no-files-found: error
           retention-days: 7
       - name: Run Sports tests
         env:
           JAVA_TOOL_OPTIONS: "-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2"
-        run: bash gradlew :app:testFullDebugUnitTest --tests 'com.nuvio.tv.livetv.sports.SportsPageCacheTest' --tests 'com.nuvio.tv.livetv.sports.SportsAutoplayTest' --tests 'com.nuvio.tv.livetv.sports.SportsGameCardFocusTest' --tests 'com.nuvio.tv.livetv.sports.SportsPagePreparationTest' --max-workers=3
+        run: bash gradlew :app:testFullDebugUnitTest --tests 'com.nuvio.tv.livetv.data.GuideRangeCacheTest' --tests 'com.nuvio.tv.livetv.data.GuideWindowLeaseTest' --tests 'com.nuvio.tv.livetv.ui.GuideProgramsTest' --tests 'com.nuvio.tv.livetv.ui.GuideStationsTest' --tests 'com.nuvio.tv.livetv.sports.SportsPageCacheTest' --tests 'com.nuvio.tv.livetv.sports.SportsAutoplayTest' --tests 'com.nuvio.tv.livetv.sports.SportsGameCardFocusTest' --tests 'com.nuvio.tv.livetv.sports.SportsPagePreparationTest' --max-workers=3
