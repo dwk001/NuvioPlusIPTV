@@ -33,7 +33,9 @@ jobs:
           CI_USE_DEBUG_SIGNING: 'true'
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'ndk;29.0.14206865'
-          bash gradlew :app:assembleFullRelease -PlivetvTestBuild=true -Pandroid.injected.build.abi=arm64-v8a --max-workers=3 --build-cache
+          # Use the normal release output path. The IDE's injected ABI option redirects APKs.
+          sed -i '/^    defaultConfig {$/a\        ndk { abiFilters.clear(); abiFilters.add("arm64-v8a") }' app/build.gradle.kts
+          bash gradlew :app:assembleFullRelease -PlivetvTestBuild=true --max-workers=3 --build-cache
       - uses: actions/upload-artifact@v4
         timeout-minutes: 8
         id: first_upload
@@ -41,14 +43,14 @@ jobs:
         with:
           compression-level: 0
           name: Nuvio-Adaptive-Guide
-          path: app/build/outputs/apk/full/release/*.apk
+          path: app/build/outputs/apk/**/*.apk
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@v4
         if: steps.first_upload.outcome == 'failure'
         with:
           name: Nuvio-Guide-Retry
-          path: app/build/outputs/apk/full/release/*.apk
+          path: app/build/outputs/apk/**/*.apk
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
