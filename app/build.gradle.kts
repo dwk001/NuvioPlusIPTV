@@ -137,9 +137,6 @@ android {
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
-        if (project.findProperty("livetvTestBuild") == "true") {
-            ndk { abiFilters.clear(); abiFilters.add("arm64-v8a") }
-        }
         applicationId = "com.nuvio.tv"
         testInstrumentationRunner = providers.gradleProperty("nuvioTestInstrumentationRunner")
             .orElse("androidx.test.runner.AndroidJUnitRunner")
@@ -321,14 +318,12 @@ android {
 
     splits {
         abi {
-            // Live TV fork: test builds are one APK for every device (no per-processor copies),
-            // which is all a test needs and builds quicker.
-            isEnable = !buildingAppBundle &&
-                (findProperty("livetvTestBuild") as String?)?.toBoolean() != true
+            isEnable = !buildingAppBundle
             reset()
-            // Live TV fork: TV boxes are all ARM. The x86 copies (for PC emulators) only made
-            // the all-in-one APK, the one most people install, far bigger.
             include("armeabi-v7a", "arm64-v8a")
+            if (project.findProperty("livetvTestBuild") == "true") {
+                include("x86", "x86_64")
+            }
             isUniversalApk = true
         }
     }
