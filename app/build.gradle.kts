@@ -137,6 +137,9 @@ android {
     ndkVersion = "29.0.14206865"
 
     defaultConfig {
+        if (project.findProperty("livetvTestBuild") == "true") {
+            ndk { abiFilters.clear(); abiFilters.add("arm64-v8a") }
+        }
         applicationId = "com.nuvio.tv"
         testInstrumentationRunner = providers.gradleProperty("nuvioTestInstrumentationRunner")
             .orElse("androidx.test.runner.AndroidJUnitRunner")
@@ -194,7 +197,7 @@ android {
         buildConfigField("String", "SENTRY_DSN", buildConfigString(sentryDsn))
 
         // In-app updater (GitHub Releases)
-        buildConfigField("String", "GITHUB_OWNER", "\"homelessbrian\"")
+        buildConfigField("String", "GITHUB_OWNER", "\"dwk001\"")
         buildConfigField("String", "GITHUB_REPO", "\"NuvioPlusIPTV\"")
     }
 
@@ -412,12 +415,7 @@ android.defaultConfig.versionCode = (android.defaultConfig.versionCode ?: 1) * 1
     android.defaultConfig.versionName = it
 }
 
-// Test builds (-PlivetvTestBuild=true) are their own app ("Nuvio + IPTV Test") on their own update track.
-// Version code: 200000000 + minutes since 2026, so every new test build is newer than the last.
-// Version name: "1.1.0-test.<minutes>+beta.9" (the Nuvio base after the "+"), which the updater compares
-// by the build number even when the Nuvio base changes.
-// They update from the tester-only service, using the key in the LIVETV_TESTER_KEY secret (never in the code),
-// and show a TEST band on their icon and banner (src/livetvTest/res).
+// The Shield workflow uses the single-APK test variant and its own release feed.
 val livetvIsTestBuild = (findProperty("livetvTestBuild") as String?)?.toBoolean() == true
 val livetvTesterKey = if (livetvIsTestBuild) {
     (System.getenv("LIVETV_TESTER_KEY") ?: localProperties.getProperty("LIVETV_TESTER_KEY", "")).trim()
@@ -434,13 +432,8 @@ if (livetvIsTestBuild) {
     // 1767225600 = 2026-01-01 00:00 UTC, in seconds.
     val minutesSince2026: Int = ((System.currentTimeMillis() / 1000L - 1767225600L) / 60L).toInt()
     android.defaultConfig.versionCode = 200_000_000 + minutesSince2026
-    if ((findProperty("livetvVersionName") as String?).isNullOrBlank()) {
-        val base = android.defaultConfig.versionName ?: "0.0.0"
-        val core = base.substringBefore('-').substringBefore('+')
-        val nuvioPart = base.substringAfter('-', "").substringBefore('+')
-        android.defaultConfig.versionName = "$core-test.$minutesSince2026" + if (nuvioPart.isNotEmpty()) "+$nuvioPart" else ""
-    }
-    android.sourceSets.getByName("release").res.srcDir("src/livetvTest/res")
+    // Stable monotonic Shield releases. Keep the base version for provider requests.
+    android.defaultConfig.versionName = "1.0.$minutesSince2026"
 }
 
 androidComponents {
@@ -455,7 +448,7 @@ androidComponents {
         // Test builds (-PlivetvTestBuild=true) get their own ID, so they install next to the
         // real app instead of replacing it.
         val testBuild = (findProperty("livetvTestBuild") as String?)?.toBoolean() == true
-        if (!isPlaystore) variant.applicationId.set(if (testBuild) "com.nuvio.livetv.test" else "com.nuvio.livetv")
+        if (!isPlaystore) variant.applicationId.set(if (testBuild) "com.dwk001.nuvio.shield" else "com.nuvio.livetv")
     }
     // Only the full flavor ships the in-app updater.
     onVariants(selector().withFlavor("distribution" to "full")) { variant ->

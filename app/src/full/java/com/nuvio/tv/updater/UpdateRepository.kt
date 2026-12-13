@@ -22,11 +22,27 @@ class UpdateRepository @Inject constructor(
 ) {
 
     suspend fun getLatestUpdate(channel: UpdateChannel): Result<AppUpdate> {
-        // Test builds are their own app: they update only from the tester-only service, never from
-        // the public releases.
-        if (BuildConfig.NUVIO_CHANNEL == "test") {
-            return runCatching { latestTestBuild(channel) }
+        if (BuildConfig.APPLICATION_ID == "com.dwk001.nuvio.shield") {
+            return runCatching {
+                val response = gitHubReleaseApi.getReleases(owner = "dwk001", repo = "NuvioPlusIPTV")
+                if (!response.isSuccessful) error("Shield update check failed (${response.code()})")
+                ReleaseSelector.eligibleReleases(response.body().orEmpty(), UpdateChannel.STABLE)
+                    .firstNotNullOfOrNull { release ->
+                        val tag = release.tagName ?: return@firstNotNullOfOrNull null
+                        val name = "Nuvio-Shield-arm64-v8a.apk"
+                        val url = "https://github.com/dwk001/NuvioPlusIPTV/releases/download/$tag/$name"
+                        val apk = release.assets.singleOrNull { it.name == name && it.browserDownloadUrl == url }
+                            ?: return@firstNotNullOfOrNull null
+                        val sha = Checksum.fromDigest(apk.digest) ?: return@firstNotNullOfOrNull null
+                        AppUpdate(
+                            tag = tag, title = release.name ?: tag, notes = release.body.orEmpty(),
+                            releaseUrl = release.htmlUrl, assetName = name, assetUrl = url,
+                            assetSizeBytes = apk.size, assetSha256 = sha
+                        )
+                    } ?: throw NoEligibleUpdateException(channel)
+            }
         }
+        if (BuildConfig.NUVIO_CHANNEL == "test") return runCatching { latestTestBuild(channel) }
         return runCatching {
             val owner = BuildConfig.GITHUB_OWNER
             val repo = BuildConfig.GITHUB_REPO
