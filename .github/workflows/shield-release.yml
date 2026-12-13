@@ -1,0 +1,159 @@
+name: Nuvio Shield
+on:
+  schedule:
+    - cron: '23 9 * * *'
+  workflow_dispatch:
+  push:
+    branches: [dev]
+    paths: ['.github/workflows/shield-release.yml']
+
+concurrency:
+  group: shield-release
+  cancel-in-progress: false
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    if: github.repository == 'dwk001/NuvioPlusIPTV' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      sha: ${{ steps.merge.outputs.sha }}
+      build: ${{ steps.merge.outputs.build }}
+    steps:
+      - name: Merge official main into Shield, stopping on conflicts
+        id: merge
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git clone --quiet --single-branch --branch shield "https://github.com/$GITHUB_REPOSITORY.git" .
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git fetch --no-tags https://github.com/homelessbrian/NuvioPlusIPTV.git refs/heads/main
+          if ! git merge-base --is-ancestor FETCH_HEAD HEAD; then
+            git merge --no-ff --no-commit FETCH_HEAD
+            git restore --source=HEAD --staged --worktree -- .github/workflows
+            git commit -m "Sync upstream main into Shield"
+            gh auth setup-git
+            git push origin HEAD:refs/heads/shield
+          fi
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          # Retry unpublished commits on the next schedule, even if main hasn't moved.
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]] && git tag --points-at HEAD | grep -Eq '^v1\.0\.[0-9]+$'; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: sync
+    if: needs.sync.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 80
+    steps:
+      - name: Fetch exact Shield revision
+        env:
+          REV: ${{ needs.sync.outputs.sha }}
+        run: |
+          git clone --quiet --depth 1 --branch shield "https://github.com/$GITHUB_REPOSITORY.git" .
+          test "$(git rev-parse HEAD)" = "$REV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+          cache-dependency-path: vpn-android/native/go.sum
+      - name: Configure public Nuvio account discovery
+        run: |
+          curl --retry 3 -fsS https://api.nuvio.tv/.well-known/nuvio -o "$RUNNER_TEMP/nuvio.json"
+          jq -e '.backend_url == "https://api.nuvio.tv" and .capabilities.tv_login and (.publishable_key | test("^[A-Za-z0-9._-]+$"))' "$RUNNER_TEMP/nuvio.json"
+          echo 'NUVIO_SUPABASE_URL=https://api.nuvio.tv' >> local.properties
+          jq -r '"NUVIO_SUPABASE_ANON_KEY=" + .publishable_key' "$RUNNER_TEMP/nuvio.json" >> local.properties
+      - name: Build ARM64 without access to the release key
+        env:
+          CI_USE_DEBUG_SIGNING: 'true'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'ndk;29.0.14206865'
+          bash gradlew :app:assembleFullRelease -PlivetvTestBuild=true --max-workers=3 --build-cache
+          cp app/build/outputs/apk/full/release/*.apk candidate.apk
+      - name: Check guide, Sports and update logic
+        env:
+          JAVA_TOOL_OPTIONS: "-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2"
+        run: |
+          bash gradlew :app:testFullDebugUnitTest --max-workers=3 --build-cache \
+            --tests 'com.nuvio.tv.livetv.data.GuideRangeCacheTest' \
+            --tests 'com.nuvio.tv.livetv.data.GuideWindowLeaseTest' \
+            --tests 'com.nuvio.tv.livetv.ui.GuideProgramsTest' \
+            --tests 'com.nuvio.tv.livetv.ui.GuideStationsTest' \
+            --tests 'com.nuvio.tv.livetv.sports.SportsPageCacheTest' \
+            --tests 'com.nuvio.tv.livetv.sports.SportsAutoplayTest' \
+            --tests 'com.nuvio.tv.livetv.sports.SportsGameCardFocusTest' \
+            --tests 'com.nuvio.tv.livetv.sports.SportsPagePreparationTest' \
+            --tests 'com.nuvio.tv.updater.VersionUtilsTest' \
+            --tests 'com.nuvio.tv.updater.ReleaseSelectorTest'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: internal-signing-input
+          path: candidate.apk
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: [sync, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: internal-signing-input
+      - name: Verify the candidate and sign with the pinned Shield identity
+        env:
+          BUNDLE: ${{ secrets.SHIELD_SIGNING_BUNDLE }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [[ -z "$BUNDLE" ]]; then
+            echo "::error::Add SHIELD_SIGNING_BUNDLE to Actions secrets and rerun failed jobs."
+            exit 1
+          fi
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/apksigner" verify candidate.apk
+          "$tools/aapt" dump badging candidate.apk > badging.txt
+          grep -q "^package: name='com.dwk001.nuvio.shield' " badging.txt
+          grep -Fx "native-code: 'arm64-v8a'" badging.txt
+          version=$(sed -n "s/^package: .*versionName='\(1\.0\.[0-9]*\)'.*/\1/p" badging.txt)
+          [[ "$version" =~ ^1\.0\.[0-9]+$ ]]
+          echo "TAG=v$version" >> "$GITHUB_ENV"
+          store="$RUNNER_TEMP/shield.p12"
+          trap 'rm -f "$store"' EXIT
+          bundle=$(printf '%s' "$BUNDLE" | base64 -d)
+          unset BUNDLE
+          export STOREPASS="${bundle%%:*}"
+          printf '%s' "${bundle#*:}" | base64 -d > "$store"
+          unset bundle
+          apk=Nuvio-Shield-arm64-v8a.apk
+          "$tools/apksigner" sign --ks "$store" --ks-key-alias shield --ks-pass env:STOREPASS --v1-signing-enabled false --out "$apk" candidate.apk
+          "$tools/apksigner" verify --print-certs "$apk" > cert.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 77144e725d9bf329923cc902b3104a496b9f4554cdbbf5492c298ce58848e203' cert.txt
+          "$tools/zipalign" -c 4 "$apk"
+          sha256sum "$apk" > "$apk.sha256"
+      - name: Publish the verified APK and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REV: ${{ needs.sync.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/shield" --jq .sha)" = "$REV"
+          gh release create "$TAG" Nuvio-Shield-arm64-v8a.apk Nuvio-Shield-arm64-v8a.apk.sha256 \
+            --repo "$GITHUB_REPOSITORY" --target "$REV" --latest \
+            --title "Nuvio Shield $TAG" \
+            --notes "Unofficial ARM64 build for Shield. Install the APK to update Nuvio Shield. Source commit $REV."
