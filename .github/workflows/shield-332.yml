@@ -12,11 +12,12 @@ jobs:
       - name: Get the reviewed source without initializing unused submodules
         run: |
           git clone --depth 1 --branch sports-fast-navigation https://github.com/dwk001/NuvioPlusIPTV.git .
-          test "$(git rev-parse HEAD)" = "6571d35d4ec61c29d8f31d9fa9b11db8c4ea8cea"
+          test "$(git rev-parse HEAD)" = "5056f9ab0a09c545992293156ab4e3f738cec3d6"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.3'
@@ -32,10 +33,10 @@ jobs:
           CI_USE_DEBUG_SIGNING: 'true'
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'ndk;29.0.14206865'
-          bash gradlew :app:assembleFullRelease -PlivetvTestBuild=true --max-workers=3
+          bash gradlew :app:assembleFullRelease -PlivetvTestBuild=true --max-workers=3 --build-cache
       - uses: actions/upload-artifact@v4
         with:
-          name: Nuvio-Sports-Resume
+          name: Nuvio-Detailed-Rows
           path: app/build/outputs/apk/full/release/*.apk
           if-no-files-found: error
           retention-days: 7
