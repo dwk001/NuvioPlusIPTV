@@ -33,12 +33,24 @@ jobs:
           CI_USE_DEBUG_SIGNING: 'true'
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'ndk;29.0.14206865'
-          bash gradlew :app:assembleFullRelease -PlivetvTestBuild=true --max-workers=3 --build-cache
+          bash gradlew :app:assembleFullRelease -PlivetvTestBuild=true -Pandroid.injected.build.abi=arm64-v8a --max-workers=3 --build-cache
       - uses: actions/upload-artifact@v4
+        timeout-minutes: 8
+        id: first_upload
+        continue-on-error: true
         with:
+          compression-level: 0
           name: Nuvio-Guide-Performance
           path: app/build/outputs/apk/full/release/*.apk
           if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: steps.first_upload.outcome == 'failure'
+        with:
+          name: Nuvio-Guide-Retry
+          path: app/build/outputs/apk/full/release/*.apk
+          if-no-files-found: error
+          compression-level: 0
           retention-days: 7
       - name: Run Sports tests
         env:
