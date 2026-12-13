@@ -29,7 +29,11 @@ class UpdateRepository @Inject constructor(
                 ReleaseSelector.eligibleReleases(response.body().orEmpty(), UpdateChannel.STABLE)
                     .firstNotNullOfOrNull { release ->
                         val tag = release.tagName ?: return@firstNotNullOfOrNull null
-                        val name = "Nuvio-Shield-arm64-v8a.apk"
+                        val name = (android.os.Build.SUPPORTED_ABIS.asSequence()
+                            .filter { it in setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64") }
+                            .map { "Nuvio-Shield-$it.apk" } + sequenceOf("Nuvio-Shield-universal.apk"))
+                            .firstOrNull { expected -> release.assets.any { it.name == expected } }
+                            ?: return@firstNotNullOfOrNull null
                         val url = "https://github.com/dwk001/NuvioPlusIPTV/releases/download/$tag/$name"
                         val apk = release.assets.singleOrNull { it.name == name && it.browserDownloadUrl == url }
                             ?: return@firstNotNullOfOrNull null
