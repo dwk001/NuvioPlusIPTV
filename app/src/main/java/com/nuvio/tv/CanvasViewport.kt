@@ -22,12 +22,15 @@ internal fun advanceCursor(index:Int, step:Int, count:Int, wrap:Boolean):Int {
     return if (wrap) (next + count) % count else next.coerceIn(0,count-1)
 }
 
-// Intercept holds only. The original focus tree owns taps, actions and accessibility.
+// Normal taps go to the focus tree. Coalesce repeated taps locally within a single list.
 // Only the draw phase reads position. Commit once on release or missing key-up.
 internal class CanvasViewport {
     private val position = mutableIntStateOf(-1)
     private val handler = Handler(Looper.getMainLooper())
     private var land: ((Int)->Unit)? = null
+    private var lastTap = -1L
+    private var tapping = false
+    private var selecting = false
     private val timeout = Runnable { finish() }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG)
@@ -39,6 +42,9 @@ internal class CanvasViewport {
 
     fun cancel() {
         handler.removeCallbacks(timeout)
+        tapping = false
+        selecting = false
+        lastTap = -1L
         land=null
         position.intValue = -1
     }
@@ -48,6 +54,58 @@ internal class CanvasViewport {
         cancel()
         if(index>=0) action?.invoke(index)
     }
+    // The cursor belongs to a particular row. A tap elsewhere can never start a burst here.
+    // Do not restart layout for each UP. Resolve OK against the visible cursor, even
+    // when Compose still has the original card focused.
+    fun navigate(event: KeyEvent, step: Int, start: Int, count: Int, wrap: Boolean,
+                 enabled: Boolean, accept: (Int) -> Boolean, activate: (Int) -> Unit,
+                 commit: (Int) -> Unit): Boolean {
+        val current = position.intValue
+        if (!enabled || count <= 0 || current >= count || event.isCanceled) {
+            cancel()
+            return false
+        }
+        val ok = event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+            event.keyCode == KeyEvent.KEYCODE_ENTER || event.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
+        if (ok && current >= 0) {
+            if (event.action == KeyEvent.ACTION_DOWN) {
+                selecting = true
+                handler.removeCallbacks(timeout)
+                handler.postDelayed(timeout, 1500)
+            } else if (event.action == KeyEvent.ACTION_UP && selecting) {
+                finish()
+                if (accept(current)) activate(current)
+            }
+            return true
+        }
+        if (step == 0) {
+            lastTap = -1L
+            return handle(event, step, start, count, wrap, enabled, accept, commit)
+        }
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            val close = lastTap >= 0 && event.eventTime - lastTap in 0..145
+            lastTap = event.eventTime
+            if (!close && current < 0) return false
+            if (start !in 0 until count && current < 0) return false
+            val origin = if (current >= 0) current else start
+            val target = advanceCursor(origin, step, count, wrap)
+            if (!accept(target) || (current < 0 && target == origin)) {
+                if (current >= 0) finish()
+                return current >= 0
+            }
+            tapping = true
+            selecting = false
+            land = commit
+            position.intValue = target
+            handler.removeCallbacks(timeout)
+            handler.postDelayed(timeout, 150)
+            return true
+        }
+        if (event.action == KeyEvent.ACTION_UP && tapping && current >= 0) return true
+        if (event.repeatCount > 0) tapping = false
+        return handle(event, step, start, count, wrap, enabled, accept, commit)
+    }
+
     fun handle(event:KeyEvent, step:Int, start:Int, count:Int, wrap:Boolean,
                enabled:Boolean, accept:(Int)->Boolean, commit:(Int)->Unit):Boolean {
         val current=position.intValue

@@ -1110,6 +1110,15 @@ private fun LiveTvGuideScreenBody(
         }
     }
 
+    // Wait for the guide to resolve the selected row's program before honoring
+    // an OK that arrived during a burst. Never act on the previous channel.
+    var pendingCursorChannel by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(pendingCursorChannel) {
+        val target = pendingCursorChannel ?: return@LaunchedEffect
+        pendingCursorChannel = null
+        if (gridFocused && !fullscreen && focusedChannel?.key == target) activate()
+    }
+
     fun moveRow(delta: Int) {
         if (channels.isEmpty()) return
         row = when {
@@ -1660,11 +1669,12 @@ private fun LiveTvGuideScreenBody(
                                     Key.DirectionUp -> -1
                                     else -> 0
                                 }
-                                if (fastGrid.handle(event.nativeKeyEvent, step, row, channels.size, false,
+                                if (fastGrid.navigate(event.nativeKeyEvent, step, row, channels.size, false,
                                     gridFocused && !skipFastGrid && !visibilityMode && !favoritesMode &&
                                         !copyPickMode && !reorderActive && !nameFocus && epgPickerFor == null &&
-                                        logoPickerFor == null && !upTopPending && (row != 0 || step >= 0),
-                                    { true }) { target -> row = target; ensureRowVisible(target) }
+                                        logoPickerFor == null && !upTopPending,
+                                    { true }, { pendingCursorChannel = channels.getOrNull(it)?.key }
+                                ) { target -> row = target; ensureRowVisible(target) }
                                 ) return@onPreviewKeyEvent true
                                 val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
                                 if (reorderActive) {

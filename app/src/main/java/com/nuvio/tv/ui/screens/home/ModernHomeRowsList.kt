@@ -42,15 +42,12 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.compose.ui.ExperimentalComposeUiApi
-import coil3.imageLoader
-import coil3.request.ImageRequest
 import com.nuvio.tv.domain.model.ContinueWatchingCardStyle
 import com.nuvio.tv.domain.model.FocusedPosterTrailerPlaybackTarget
 import com.nuvio.tv.domain.model.MetaPreview
@@ -61,17 +58,12 @@ import com.nuvio.tv.ui.util.StableRef
 import com.nuvio.tv.ui.util.dpadVerticalFastScroll
 import com.nuvio.tv.ui.util.recompositionHighlighter
 import com.nuvio.tv.ui.components.rememberPlaceholderShimmerOffsetState
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.withContext
 
 @OptIn(
     ExperimentalFoundationApi::class,
     ExperimentalTvMaterial3Api::class,
-    ExperimentalComposeUiApi::class,
-    kotlinx.coroutines.FlowPreview::class
+    ExperimentalComposeUiApi::class
 )
 @Composable
 internal fun ModernHomeRowsList(
@@ -104,7 +96,6 @@ internal fun ModernHomeRowsList(
     isCatalogItemWatched: (MetaPreview) -> Boolean,
     onCatalogItemLongPress: (MetaPreview, String) -> Unit,
     onItemFocus: (MetaPreview) -> Unit,
-    onPreloadAdjacentItem: (MetaPreview) -> Unit,
     enrichedPreviews: State<StableMap<String, MetaPreview>>,
     trailerPreviewUrls: StableMap<String, String>,
     trailerPreviewAudioUrls: StableMap<String, String>,
@@ -158,66 +149,8 @@ internal fun ModernHomeRowsList(
     val rowFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
     val stableItemFocusRequestersByRow = remember { mutableMapOf<String, StableRef<MutableMap<Int, FocusRequester>>>() }
 
-    val density = LocalDensity.current
     val context = LocalContext.current
     val layoutDirection = LocalLayoutDirection.current
-    val verticalPrefetchImageLoader = context.imageLoader
-    val latestCarouselRowsForImagePrefetch = rememberUpdatedState(carouselRows)
-
-    LaunchedEffect(
-        verticalPrefetchImageLoader,
-        verticalRowListState,
-        density,
-        useLandscapePosters,
-        alwaysShowLandscapeClearlogo,
-        portraitCatalogCardWidth,
-        portraitCatalogCardHeight,
-        landscapeCatalogCardWidth,
-        landscapeCatalogCardHeight
-    ) {
-        val prefetchAheadRows = 1
-        val prefetchItemsPerRow = 1
-        snapshotFlow {
-            verticalRowListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-        }
-            .distinctUntilChanged()
-            .debounce(240L) // VERTICAL_PREFETCH_DEBOUNCE_MS
-            .collect { lastVisibleRowIndex ->
-                com.nuvio.tv.CanvasMotion.awaitIdle()
-                withContext(Dispatchers.IO) {
-                    for (rowOffset in 1..prefetchAheadRows) {
-                        val row = latestCarouselRowsForImagePrefetch.value.list
-                            .getOrNull(lastVisibleRowIndex + rowOffset) ?: continue
-                        for (i in 0 until minOf(prefetchItemsPerRow, row.items.list.size)) {
-                            val item = row.items.list[i]
-                            val url = item.imageUrl ?: continue
-                            val metrics = item.catalogCardRequestMetrics(
-                                useLandscapePosters = useLandscapePosters,
-                                portraitCardWidth = portraitCatalogCardWidth,
-                                portraitCardHeight = portraitCatalogCardHeight,
-                                landscapeCardWidth = landscapeCatalogCardWidth,
-                                landscapeCardHeight = landscapeCatalogCardHeight
-                            )
-                            val wPx = with(density) { metrics.width.roundToPx() }
-                            val hPx = with(density) { metrics.height.roundToPx() }
-                            if (wPx <= 0 || hPx <= 0) continue
-                            val landscapeCustomPoster = useLandscapePosters && !alwaysShowLandscapeClearlogo &&
-                                !item.metaPreview?.landscapePoster.isNullOrBlank()
-                            val cacheKey = cardImageMemoryCacheKey(url, wPx, hPx, item.cardImageFallbackUrl(landscapeCustomPoster))
-                            if (verticalPrefetchImageLoader.memoryCache?.get(cacheKey) != null) continue
-                            verticalPrefetchImageLoader.enqueue(
-                                ImageRequest.Builder(context)
-                                    .data(url)
-                                    .memoryCacheKey(cacheKey)
-                                    .size(width = wPx, height = hPx)
-                                    .build()
-                            )
-                        }
-                    }
-                }
-            }
-    }
-
     val latestOnRequestLazyCatalogLoad = rememberUpdatedState(onRequestLazyCatalogLoad)
     val latestCarouselRowsForLazy = rememberUpdatedState(carouselRows)
     LaunchedEffect(verticalRowListState) {
@@ -310,10 +243,14 @@ internal fun ModernHomeRowsList(
                     }
                     val current = if (step == 0) -1 else carouselRows.list.indexOfFirst { it.key == activeRowKey.value }
                     val eligible = layoutDirection == LayoutDirection.Ltr && accessibility?.isTouchExplorationEnabled != true
-                    if (rail.handle(event.nativeKeyEvent,step,current,carouselRows.list.size,false,
+                    if (rail.navigate(event.nativeKeyEvent,step,current,carouselRows.list.size,false,
                             eligible && (step == 0 || current >= 0),
                             { i -> val r = carouselRows.list[i]
                                 !com.nuvio.tv.livetv.home.isLiveHomeRowKey(r.key) && r.items.list.isNotEmpty()
+                            }, { target ->
+                                val selected = carouselRows.list[target]
+                                val index = (focusedItemByRowMap[selected.key] ?: 0).coerceIn(0, selected.items.list.lastIndex)
+                                selected.items.list[index].openFromCursor(onNavigateToDetail, onNavigateToFolderDetail, onContinueWatchingClick)
                             }) { target ->
                             val r = carouselRows.list[target]
                             val index = (focusedItemByRowMap[r.key] ?: 0).coerceIn(0,r.items.list.lastIndex)
@@ -528,7 +465,6 @@ internal fun ModernHomeRowsList(
                     isCatalogItemWatched = isCatalogItemWatched,
                     onCatalogItemLongPress = onCatalogItemLongPress,
                     onItemFocus = onItemFocus,
-                    onPreloadAdjacentItem = onPreloadAdjacentItem,
                     enrichedPreviews = enrichedPreviews,
                     onCatalogSelectionFocused = stableOnCatalogSelectionFocused,
                     onNavigateToDetail = onNavigateToDetail,

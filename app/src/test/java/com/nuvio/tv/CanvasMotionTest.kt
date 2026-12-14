@@ -107,6 +107,62 @@ class CanvasMotionTest {
         assertEquals(listOf(45), seen)
     }
 
+    private val opened = mutableListOf<Int>()
+
+    private fun tap(time: Long, step: Int, start: Int = 3, enabled: Boolean = true): Boolean {
+        val code = when (step) {
+            1 -> KeyEvent.KEYCODE_DPAD_RIGHT
+            -1 -> KeyEvent.KEYCODE_DPAD_LEFT
+            else -> KeyEvent.KEYCODE_DPAD_CENTER
+        }
+        fun send(action: Int) = view.navigate(KeyEvent(time, time, action, code, 0),
+            step, start, 20, false, enabled, { true }, { opened.add(it) }, { landings.add(it) })
+        val handled = send(KeyEvent.ACTION_DOWN)
+        assertEquals(handled, send(KeyEvent.ACTION_UP))
+        return handled
+    }
+
+    @Test fun isolatedTapsStayNativeAndBurstsCommitOnlyOnce() {
+        assertFalse(tap(100, 1))
+        assertFalse(tap(400, 1))
+        assertTrue(tap(490, 1))
+        assertTrue(tap(580, 1))
+        assertTrue(tap(675, -1))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(149))
+        assertTrue(landings.isEmpty())
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2))
+        assertEquals(listOf(4), landings)
+        assertFalse(tap(990, 1))
+    }
+
+    @Test fun okDuringBurstOpensVisibleTargetOnce() {
+        tap(100, 1)
+        tap(180, 1)
+        tap(260, 1)
+        assertTrue(tap(300, 0))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+        assertEquals(listOf(5), opened)
+        assertEquals(opened, landings)
+    }
+
+    @Test fun disabledOrDisposedListDoesNotLandOrActivateLater() {
+        tap(10, 1)
+        tap(70, 1)
+        assertFalse(tap(120, 0, enabled = false))
+        assertFalse(tap(150, 1))
+        tap(190, 1)
+        view.cancel()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+        assertTrue(landings.isEmpty())
+        assertTrue(opened.isEmpty())
+    }
+
+    @Test fun tapsAtBoundaryCanLeaveTheList() {
+        assertFalse(tap(10, -1, 0))
+        assertFalse(tap(80, -1, 0))
+        assertTrue(landings.isEmpty())
+    }
+
     @Test fun disposalCancelsDelayedLanding() {
         press(1)
         view.cancel()

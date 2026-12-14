@@ -554,7 +554,6 @@ fun OnDemandHomeScreen(
                     onNavigateToFolderDetail = openFolder,
                     onFolderLongPress = folderLongPress,
                     onItemFocus = onItemFocus,
-                    onPreloadAdjacentItem = {},
                     onSaveFocusState = { vi, vo, rk, ikm, m, ma, ri, ii ->
                       if (inFolder) {
                         folderFocusState = folderFocusState.copy(

@@ -14,6 +14,20 @@ public final class CanvasHold {
         Looper.prepare();
         Instrumentation input = new Instrumentation();
         long start = SystemClock.uptimeMillis();
+        if (args.length == 3) {
+            int interval = Integer.parseInt(args[2]);
+            if (interval < 50 || interval > 500) throw new IllegalArgumentException();
+            for (int i = 0; i < repeats; i++) {
+                SystemClock.sleep(Math.max(0, start + i * interval - SystemClock.uptimeMillis()));
+                long down = SystemClock.uptimeMillis();
+                System.out.println("TAP " + System.nanoTime());
+                for (int action : new int[]{KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP}) {
+                    input.sendKeySync(new KeyEvent(down, SystemClock.uptimeMillis(), action,
+                            key, 0, 0, -1, 0, 0, InputDevice.SOURCE_DPAD));
+                }
+            }
+            return;
+        }
         for (int i = 0; i <= repeats + 1; i++) {
             boolean up = i > repeats;
             if (i > 0) {

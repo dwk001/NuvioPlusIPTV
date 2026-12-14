@@ -251,7 +251,6 @@ private fun ModernCatalogRowItem(
     isFocusTarget: Boolean = false,
     onFocused: () -> Unit,
     onItemFocus: (MetaPreview) -> Unit,
-    onPreloadAdjacentItem: () -> Unit,
     onCatalogSelectionFocused: (FocusedCatalogSelection) -> Unit,
     onNavigateToDetail: (String, String, String) -> Unit,
     onNavigateToFolderDetail: (String, String) -> Unit,
@@ -281,7 +280,6 @@ private fun ModernCatalogRowItem(
     var isCardFocused by remember { mutableStateOf(false) }
     val latestOnFocused by rememberUpdatedState(onFocused)
     val latestOnItemFocus by rememberUpdatedState(onItemFocus)
-    val latestOnPreloadAdjacentItem by rememberUpdatedState(onPreloadAdjacentItem)
     val latestOnCatalogSelectionFocused by rememberUpdatedState(onCatalogSelectionFocused)
 
     // Bump focusEventId to re-trigger selection reporting.
@@ -310,7 +308,6 @@ private fun ModernCatalogRowItem(
         if (!isCardFocused || focusEventId != targetEventId) return@LaunchedEffect
         // Heavy "settled" work (trailers, enrichment) remains debounced.
         item.metaPreview?.let { latestOnItemFocus(it) }
-        latestOnPreloadAdjacentItem()
         when (payload) {
             is ModernPayload.Catalog -> {
                 if (!payload.itemId.startsWith("__placeholder_")) {
@@ -483,7 +480,6 @@ internal fun ModernRowSection(
     isCatalogItemWatched: (MetaPreview) -> Boolean,
     onCatalogItemLongPress: (MetaPreview, String) -> Unit,
     onItemFocus: (MetaPreview) -> Unit,
-    onPreloadAdjacentItem: (MetaPreview) -> Unit,
     enrichedPreviews: State<StableMap<String, MetaPreview>> = androidx.compose.runtime.mutableStateOf(StableMap()),
     onCatalogSelectionFocused: (FocusedCatalogSelection) -> Unit,
     onNavigateToDetail: (String, String, String) -> Unit,
@@ -831,11 +827,17 @@ internal fun ModernRowSection(
                             AndroidKeyEvent.KEYCODE_DPAD_LEFT -> -1
                             else -> 0
                         }
-                        viewport.handle(key.nativeKeyEvent,step,rowFocusedIndex.value,rowItemCount,false,
+                        viewport.navigate(key.nativeKeyEvent,step,rowFocusedIndex.value,rowItemCount,false,
                             !isRtl && isActiveRow() && accessibility?.isTouchExplorationEnabled != true,
                             { idx -> row.items.list.getOrNull(idx)?.let { item ->
                                 (item.payload as? ModernPayload.Catalog)?.itemId?.startsWith("__placeholder_") != true
-                            } == true }
+                            } == true },
+                            { target ->
+                                val selected = currentRowState.value.items.list.getOrNull(target)
+                                if (selected != null && selected.key == row.items.list.getOrNull(target)?.key) {
+                                    selected.openFromCursor(onNavigateToDetail, onNavigateToFolderDetail, onContinueWatchingClick)
+                                }
+                            }
                         ) { target ->
                             val actual = currentRowState.value.items.list
                             if (isActiveRow() && actual.getOrNull(target)?.key == row.items.list.getOrNull(target)?.key &&
@@ -929,8 +931,6 @@ internal fun ModernRowSection(
 
                         is ModernPayload.Catalog,
                         is ModernPayload.CollectionFolder -> {
-                            val nextCatalogItem = row.items.list.getOrNull(index + 1)?.metaPreview
-                            val prevCatalogItem = row.items.list.getOrNull(index - 1)?.metaPreview
                             val metaPreview = item.metaPreview
                             val isPlaceholder = payload is ModernPayload.Catalog &&
                                 payload.itemId.startsWith("__placeholder_")
@@ -991,12 +991,6 @@ internal fun ModernRowSection(
                                 isCatalogItemWatched = isCatalogItemWatched,
                                 onFocused = onFocused,
                                 onItemFocus = onItemFocus,
-                                onPreloadAdjacentItem = remember(nextCatalogItem, prevCatalogItem, onPreloadAdjacentItem) {
-                                     {
-                                         nextCatalogItem?.let(onPreloadAdjacentItem)
-                                         prevCatalogItem?.let(onPreloadAdjacentItem)
-                                     }
-                                },
                                 onCatalogSelectionFocused = onCatalogSelectionFocused,
                                 onNavigateToDetail = onNavigateToDetail,
                                 onNavigateToFolderDetail = onNavigateToFolderDetail,
@@ -1581,4 +1575,18 @@ private class AnimatedWidthNode(var width: State<Dp>) : LayoutModifierNode, Modi
 
     override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurable: IntrinsicMeasurable, width: Int) =
         measurable.maxIntrinsicHeight(width)
+}
+
+internal fun ModernCarouselItem.openFromCursor(
+    detail: (String, String, String) -> Unit,
+    folder: (String, String) -> Unit,
+    resume: (ContinueWatchingItem) -> Unit
+) {
+    when (val item = payload) {
+        is ModernPayload.Catalog -> if (!item.itemId.startsWith("__placeholder_")) {
+            detail(item.itemId, item.itemType, item.addonBaseUrl)
+        }
+        is ModernPayload.CollectionFolder -> folder(item.collectionId, item.folderId)
+        is ModernPayload.ContinueWatching -> resume(item.item)
+    }
 }

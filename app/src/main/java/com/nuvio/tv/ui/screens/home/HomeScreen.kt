@@ -766,11 +766,6 @@ private fun ModernHomeRoute(
             viewModel.setLiveFocusedRowKey(rk)
         }
     }
-    val preloadAdjacentItem = remember(viewModel) {
-        { item: MetaPreview ->
-            viewModel.preloadAdjacentItem(item)
-        }
-    }
     ModernHomeContent(
         uiState = uiState,
         modernPresentation = modernPresentation,
@@ -798,7 +793,6 @@ private fun ModernHomeRoute(
         onItemFocus = remember(viewModel) {
             { item -> viewModel.onItemFocus(item) }
         },
-        onPreloadAdjacentItem = preloadAdjacentItem,
         onSaveFocusState = saveModernFocusState,
         onFocusedRowKeyChanged = remember(viewModel) {
             { key: String? -> viewModel.setLiveFocusedRowKey(key) }

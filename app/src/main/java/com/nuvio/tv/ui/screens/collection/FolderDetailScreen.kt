@@ -174,7 +174,6 @@ fun FolderDetailScreen(
                 )
             },
             onItemFocus = viewModel::onItemFocused,
-            onPreloadAdjacentItem = viewModel::preloadAdjacentItem,
             onCatalogItemLongPress = { item, addonBaseUrl ->
                 viewModel.posterOptions.show(item, addonBaseUrl)
             },
@@ -937,7 +936,6 @@ private fun FollowLayoutContent(
     onSaveFocusState: (Int, Int, String?, Map<String, String>, Map<String, Int>, Map<String, String>, Int, Int) -> Unit,
     onSaveTabFocusState: (Int, Int, String?) -> Unit = { _, _, _ -> },
     onItemFocus: (MetaPreview) -> Unit = {},
-    onPreloadAdjacentItem: (MetaPreview) -> Unit = {},
     onCatalogItemLongPress: (MetaPreview, String) -> Unit = { _, _ -> },
     trailerPreviewUrls: Map<String, String> = emptyMap(),
     trailerPreviewAudioUrls: Map<String, String> = emptyMap(),
@@ -1055,7 +1053,6 @@ private fun FollowLayoutContent(
             onCatalogItemLongPress = onCatalogItemLongPress,
             onNavigateToFolderDetail = noOpFolderDetail,
             onItemFocus = onItemFocus,
-            onPreloadAdjacentItem = onPreloadAdjacentItem,
             onSaveFocusState = onSaveFocusState,
             onFocusedRowKeyChanged = onFocusedRowKeyChanged,
             scrollToTopTrigger = scrollToTopTrigger,

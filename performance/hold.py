@@ -14,9 +14,12 @@ def main():
     parser.add_argument("route", choices=["home", "guide", "sports"])
     parser.add_argument("--idle", action="store_true",
                         help="Check a settled, static screen instead of injecting keys")
+    parser.add_argument("--taps", action="store_true", help="Eight distinct presses, 95 ms apart")
     args = parser.parse_args()
     first, second, count = {"home": (22, 21, 12), "sports": (21, 22, 12),
                             "guide": (20, 19, 24)}[args.route]
+    if args.taps:
+        first, second, count = (20, 19, 8) if args.route == "guide" else (22, 21, 8)
     sdk = Path(os.environ["ANDROID_HOME"])
     platform = sdk / "platforms/android-35/android.jar"
     d8 = sdk / "build-tools/36.0.0" / ("d8.bat" if os.name == "nt" else "d8")
@@ -61,16 +64,34 @@ def main():
                     dumpsys gfxinfo {package} reset >/dev/null
                     for k in {first} {second}; do
                         dumpsys window | grep mCurrentFocus | grep -Fq '{package}/' || exit 1
-                        CLASSPATH={remote} app_process /data/local/tmp CanvasHold $k {count} || exit 1
+                        CLASSPATH={remote} app_process /data/local/tmp CanvasHold $k {count} {"95" if args.taps else ""} || exit 1
                         sleep 0.7
                     done
-                    dumpsys gfxinfo {package}
+                    dumpsys gfxinfo {package} framestats
                 """)
                 print(args.route, trial + 1, flush=True)
-                for line in stats.splitlines():
+                if args.taps:
+                    # The first completed frame whose input stage follows injection is
+                    # a proxy only. It may contain unrelated animation or several taps.
+                    taps = [int(t) for t in re.findall(r"^TAP (\d+)", stats, re.M)]
+                    frames = []
+                    for section in stats.split("---PROFILEDATA---")[1::2]:
+                        lines = section.strip().splitlines()
+                        if not lines:
+                            continue
+                        for line in lines[1:]:
+                            row = dict(zip(lines[0].split(","), line.split(",")))
+                            if row.get("Flags") == "0" and row.get("HandleInputStart"):
+                                frames.append((int(row["HandleInputStart"]), int(row["FrameCompleted"])))
+                    gaps = [min((end - t for begin, end in frames if t <= begin <= end < t + 1000000000),
+                                default=0) / 1000000 for t in taps]
+                    print("Injection to next frame (ms, 0 = missing)", [round(g) for g in gaps])
+                for line in stats.split("---PROFILEDATA---")[0].splitlines():
                     if line.startswith(("Total frames", "90th percentile", "95th percentile",
                                         "99th percentile", "Number Slow UI", "Number Frame deadline")):
                         print(line, flush=True)
+                        if line.startswith("Number Frame deadline"):
+                            break
         finally:
             shell("rm -f " + remote)
 

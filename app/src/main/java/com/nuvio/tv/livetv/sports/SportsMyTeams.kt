@@ -400,8 +400,9 @@ internal fun MyTeamsRows(
                                                             else -> 0
                                                         }
                                                         if (event.action == android.view.KeyEvent.ACTION_DOWN) landing[0]?.cancel()
-                                                        cursor.handle(event, step, i, row.events.size, false,
-                                                            leftToRight && accessibility?.isTouchExplorationEnabled != true, { true }) { target ->
+                                                        cursor.navigate(event, step, i, row.events.size, false,
+                                                            leftToRight && accessibility?.isTouchExplorationEnabled != true,
+                                                                { true }, { onOpen(row.events[it]) }) { target ->
                                                             if (target != i) {
                                                                 landing[0] = navigation.launch {
                                                                     if (state.layoutInfo.visibleItemsInfo.none { it.index == target }) {

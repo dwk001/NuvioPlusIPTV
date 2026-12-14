@@ -142,7 +142,6 @@ fun ModernHomeContent(
     /** Holding OK on a collection folder (null = nothing happens, as on Home). */
     onFolderLongPress: ((String, String) -> Unit)? = null,
     onItemFocus: (MetaPreview) -> Unit = {},
-    onPreloadAdjacentItem: (MetaPreview) -> Unit = {},
     onSaveFocusState: (Int, Int, String?, Map<String, String>, Map<String, Int>, Map<String, String>, Int, Int) -> Unit,
     onFocusedRowKeyChanged: (String?) -> Unit = {},
     scrollToTopTrigger: Int = 0,
@@ -1140,7 +1139,6 @@ fun ModernHomeContent(
                 { catalogKey: String -> onRequestLazyCatalogLoad(catalogKey) }
             }
             val stableOnItemFocus = remember(onItemFocus) { { item: MetaPreview -> onItemFocus(item) } }
-            val stableOnPreloadAdjacentItem = remember(onPreloadAdjacentItem) { { item: MetaPreview -> onPreloadAdjacentItem(item) } }
 
             ModernHomeRowsList(
                 carouselRows = carouselRows,
@@ -1167,7 +1165,6 @@ fun ModernHomeContent(
                 onRequestLazyCatalogLoad = stableOnRequestLazyCatalogLoad,
                 onBackdropInteraction = onBackdropInteractionLambda,
                 onItemFocus = stableOnItemFocus,
-                onPreloadAdjacentItem = stableOnPreloadAdjacentItem,
                 onExpandedCatalogFocusKeyChange = onExpandedCatalogFocusKeyChangeLambda,
                 isCatalogItemWatched = isCatalogItemWatched,
                 onCatalogItemLongPress = onCatalogItemLongPress,

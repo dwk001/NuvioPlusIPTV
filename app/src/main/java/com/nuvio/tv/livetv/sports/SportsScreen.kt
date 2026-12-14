@@ -1131,14 +1131,12 @@ private fun SportsHub(
     }
     val status: String? = problem
     val statusLine: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {
-        // Top corner: a spinner while your channels are being searched for games; gone when done.
+        // Top corner: a static label while your channels are being searched for games; gone when done.
         if (matching) {
             Row(
                 Modifier.align(Alignment.TopEnd).padding(end = 32.dp, top = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                com.nuvio.tv.livetv.ui.LoadingSpinner()
-                Spacer(Modifier.width(8.dp))
                 LiveText("Finding channels for today's games…", color = SportsLook.Dim, size = 11.sp, weight = FontWeight.Bold)
             }
         }
