@@ -1,5 +1,7 @@
 package com.nuvio.tv.livetv.sync
 
+import com.nuvio.tv.settings.sharing.SharingPolicy
+
 import android.content.Context
 import android.content.ContextWrapper
 import com.nuvio.tv.core.profile.ProfileManager
@@ -148,6 +150,8 @@ class BackupSyncCompatibilityTest {
         every { VpnBackup.prepareExport(any<Context>(), null) } returns "{\"version\":1,\"profiles\":[]}"
         every { VpnBackup.restoreSetup(any<Context>(), any<String>()) } just Runs
         try {
+            val policyFile = File(directory, "sharing.json")
+            SharingPolicy.install(null) { raw -> policyFile.writeText(raw); true }
             // Keep portable choices stable so this restore changes compression alone.
             preferences.updateSettings { it }
             val backup = preferences.exportForBackup()
@@ -163,6 +167,7 @@ class BackupSyncCompatibilityTest {
             verify(exactly = 1) { repository.reloadAfterSync(any()) }
             assertTrue(LiveTvLoadReport.lines.value.last().contains("nothing to reload"))
         } finally {
+            SharingPolicy.install(null) { true }
             unmockkStatic(VpnBackup::class)
             directory.deleteRecursively()
         }

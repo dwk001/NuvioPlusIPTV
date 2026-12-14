@@ -48,9 +48,14 @@ class LiveTvPlaylistStreamingTest {
         return LiveTvRepository(RuntimeEnvironment.getApplication(), prefs, mockk(relaxed = true), mockk(relaxed = true))
     }
 
-    private suspend fun build(repo: LiveTvRepository): Unit = suspendCoroutineUninterceptedOrReturn { continuation ->
-        LiveTvRepository::class.java.declaredMethods.single { it.name == "buildChannels" }.apply { isAccessible = true }
-            .invoke(repo, "fixture", continuation)
+    private suspend fun build(repo: LiveTvRepository) {
+        // Kotlin mangles the JVM name because buildChannels returns Result<Int>.
+        suspendCoroutineUninterceptedOrReturn<Result<Int>> { continuation ->
+            LiveTvRepository::class.java.declaredMethods.single {
+                it.name.substringBefore('-') == "buildChannels" && it.parameterCount == 2
+            }.apply { isAccessible = true }
+                .invoke(repo, "fixture", continuation)
+        }.getOrThrow()
     }
 
     private fun markedPlaylist(live: Int = 50, vod: Int = 50): String = buildString {
