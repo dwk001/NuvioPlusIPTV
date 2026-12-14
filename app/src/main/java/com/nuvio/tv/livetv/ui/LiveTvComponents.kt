@@ -112,7 +112,7 @@ internal fun LiveText(
         text = text,
         modifier = if (marquee && maxLines == 1) {
             modifier.basicMarquee(
-                iterations = Int.MAX_VALUE,
+                iterations = 1,
                 initialDelayMillis = 1_200,
                 repeatDelayMillis = 1_500
             )
@@ -131,7 +131,7 @@ internal fun LiveText(
 /**
  * A description that fits [maxLines] lines, or, when it's longer than that, scrolls up slowly
  * so the whole thing can be read: it waits on the first lines, scrolls at a slow reading pace,
- * waits on the last lines, then starts again from the top.
+ * returns to the first lines and rests.
  */
 @Composable
 internal fun ScrollingDescription(
@@ -152,15 +152,16 @@ internal fun ScrollingDescription(
         // About one line every 2.5 seconds (a slow reading pace), whatever the text size. It sits
         // on the first lines for a while first, and on the last lines for a while at the end.
         val pxPerSecond = with(density) { lineHeight.toPx() } / 2.5f
-        while (true) {
-            scroll.scrollTo(0)
-            kotlinx.coroutines.delay(6_000)
-            scroll.animateScrollTo(
-                max,
-                androidx.compose.animation.core.tween((max / pxPerSecond * 1000).toInt().coerceAtLeast(1_500), easing = androidx.compose.animation.core.LinearEasing)
-            )
-            kotlinx.coroutines.delay(6_000)
-        }
+        if (max == Int.MAX_VALUE) return@LaunchedEffect
+        scroll.scrollTo(0)
+        kotlinx.coroutines.delay(6_000)
+        com.nuvio.tv.CanvasMotion.awaitIdle()
+        scroll.animateScrollTo(
+            max,
+            androidx.compose.animation.core.tween((max / pxPerSecond * 1000).toInt().coerceAtLeast(1_500), easing = androidx.compose.animation.core.LinearEasing)
+        )
+        kotlinx.coroutines.delay(6_000)
+        scroll.scrollTo(0)
     }
     Box(modifier.heightIn(max = boxHeight).clipToBounds()) {
         Text(

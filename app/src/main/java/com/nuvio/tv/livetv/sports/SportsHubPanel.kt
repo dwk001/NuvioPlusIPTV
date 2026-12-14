@@ -167,6 +167,7 @@ internal fun GameTablePanel(
     LaunchedEffect(ev.leagueId, canHave, settings.hideScores) {
         if (!canHave || settings.hideScores || table != null) return@LaunchedEffect
         delay(350)
+        com.nuvio.tv.CanvasMotion.awaitIdle()
         failed = viewModel.repo.standings(ev.leagueId) == null
     }
     Column(modifier) {

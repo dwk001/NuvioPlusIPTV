@@ -381,6 +381,7 @@ fun ClassicHomeContent(
             val item = focusedCatalogItem ?: return@LaunchedEffect
             if (trailerPreviewUrls.containsKey(item.id)) return@LaunchedEffect
             delay(150)
+            com.nuvio.tv.CanvasMotion.awaitIdle()
             if (focusedCatalogItem?.id != item.id) return@LaunchedEffect
             latestOnRequestTrailerPreview(item)
         }

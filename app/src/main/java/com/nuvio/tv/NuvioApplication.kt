@@ -119,6 +119,8 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
             sharingPrefs.edit().putString(com.nuvio.tv.settings.sharing.SharingPolicy.KEY,it).commit()
         }
         MemoryBudget.init(this)
+        CanvasMotion.configure(MemoryBudget.isLowRamTier ||
+            (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager).isLowRamDevice)
         com.nuvio.tv.core.player.PlaybackDeviceSupport.init(this)
         super.onCreate()
         com.nuvio.tv.settings.sharing.SharingPolicy.bindAccount(
@@ -252,7 +254,7 @@ class NuvioApplication : Application(), SingletonImageLoader.Factory {
             .precision(coil3.size.Precision.INEXACT)
             .allowHardware(false)
             .allowRgb565(imagePerformancePreferences.rgb565Enabled)
-            .bitmapFactoryMaxParallelism(4)
+            .bitmapFactoryMaxParallelism(if (CanvasMotion.constrained) 2 else 4)
             .build()
     }
 }

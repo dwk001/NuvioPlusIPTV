@@ -63,8 +63,7 @@ import kotlinx.coroutines.launch
  * background, clip) and handles D-pad select, focus and semantics the same way. The difference is
  * where the focus animation is read: tv-material reads its animated z-index during composition,
  * so every focus change recomposes the old and the new card on each frame of that animation.
- * Here the same spring is only read while placing the card, so a focus change recomposes this
- * composable once.
+ * Here the stacking order changes once and scale is read only by the graphics layer.
  */
 @Composable
 fun LightweightCard(
@@ -80,12 +79,12 @@ fun LightweightCard(
     val interactionSource = remember { MutableInteractionSource() }
     val focused by interactionSource.collectIsFocusedAsState()
     val pressed by interactionSource.collectIsPressedAsState()
-    val zIndex = animateFloatAsState(
-        targetValue = if (focused) FOCUSED_Z_INDEX else NON_FOCUSED_Z_INDEX,
-        label = "zIndex"
-    )
+    // Z order is discrete. Animating it forces placement on every intermediate frame.
+    val zIndex = if (focused) FOCUSED_Z_INDEX else NON_FOCUSED_Z_INDEX
+    val simplify = com.nuvio.tv.CanvasMotion.constrained ||
+        (focused && com.nuvio.tv.CanvasMotion.rapid.value)
     val scale = animateFloatAsState(
-        targetValue = if (focused && !pressed) focusedScale else 1f,
+        targetValue = if (!simplify && focused && !pressed) focusedScale else 1f,
         animationSpec = tween(
             durationMillis = if (focused && !pressed) FOCUS_SCALE_DURATION_MS else UNFOCUS_SCALE_DURATION_MS,
             easing = SCALE_EASING
@@ -93,7 +92,7 @@ fun LightweightCard(
         label = "scale"
     )
     val border = if (focused || pressed) focusedBorder else Border.None
-    val glow = if (focused && !pressed) focusedGlow else Glow.None
+    val glow = if (!simplify && focused && !pressed) focusedGlow else Glow.None
     val glowColor = if (glow.elevationColor == MaterialTheme.colorScheme.surface) {
         MaterialTheme.colorScheme.surfaceColorAtElevation(glow.elevation)
     } else {
@@ -142,7 +141,7 @@ fun LightweightCard(
                     scaleY = scale.value
                 }
                 .then(
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    if (glowBlurRadiusPx > 0f && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                         CardGlowElement(shape, glowBlurRadiusPx, glowColor)
                     } else {
                         Modifier
@@ -151,7 +150,7 @@ fun LightweightCard(
                 .layout { measurable, constraints ->
                     val placeable = measurable.measure(constraints)
                     layout(placeable.width, placeable.height) {
-                        placeable.place(0, 0, zIndex = zIndex.value)
+                        placeable.place(0, 0, zIndex = zIndex)
                     }
                 }
                 .then(if (border != Border.None) CardBorderElement(shape, border) else Modifier)

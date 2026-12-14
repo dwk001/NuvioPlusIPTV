@@ -1307,12 +1307,6 @@ class LiveTvViewModel @Inject constructor(
         val found = repository.searchListings(query, channelKeys, nowMs - shift, nowMs + windowMs - shift)
         return if (shift == 0L) found else found.mapValues { (_, p) -> p.copy(startMs = p.startMs + shift, stopMs = p.stopMs + shift) }
     }
-    suspend fun ensureGroupFullRange(channelKeys: List<String>) = repository.ensureFullRange(channelKeys)
-
-    internal suspend fun warmGuideWhileWatching(key: String) {
-        val ui = uiState.value
-        repository.warmGuideWhileWatching(key, ui.channels, ui.allVisibleChannels)
-    }
     /** Changes when the guide's days ahead need asking for again (see the repository). */
     val guideGeneration: StateFlow<Int> = repository.guideGeneration
 

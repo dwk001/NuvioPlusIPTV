@@ -622,22 +622,24 @@ private fun LiveTvGuideScreenBody(
         ui.groups.firstOrNull { it.id == ui.selectedGroupId }?.title ?: "All channels"
     }
     val guideGeneration by viewModel.guideGeneration.collectAsStateWithLifecycle()
-    // Share the same bounded window for immediate listings and optional days-ahead reads.
-    // A new block starts every eight rows, so moving one row rarely schedules more I/O.
-    val rangeStep = row / 8
-    val rangeKeys = remember(channels, rangeStep) {
-        val from = (rangeStep * 8 - 8).coerceIn(0, channels.size)
-        channels.subList(from, minOf(from + 40, channels.size)).map { it.key }
+    // Use the rows actually laid out, grouped in small blocks to reuse the DB window.
+    // A jump can precede layout by one frame, so always include the cursor's block.
+    val visibleBlocks by remember(listState) {
+        derivedStateOf {
+            val visible = listState.layoutInfo.visibleItemsInfo
+            if (visible.isEmpty()) null else (visible.first().index / 4 to visible.last().index / 4)
+        }
+    }
+    val block = row / 4
+    val rangeKeys = remember(channels, visibleBlocks, block) {
+        val window = guideRowWindow(channels.size, block, visibleBlocks)
+        channels.subList(window.first, window.last + 1).map { it.key }
     }
     val windowDuration = guideWindowMs(settings)
-    LaunchedEffect(windowStart, windowDuration, rangeKeys, guideGeneration, settings.epgOffsetMinutes) {
-        viewModel.ensureGuideRange(windowStart - 2 * 3_600_000L,
-            windowStart + windowDuration + 6 * 3_600_000L, rangeKeys)
-    }
-    if (!legacyGuide && !fullscreen && rangeKeys.isNotEmpty()) {
-        LaunchedEffect(rangeKeys, guideGeneration, settings.epgOffsetMinutes, settings.epgFutureDays) {
-            delay(400)
-            viewModel.ensureGroupFullRange(rangeKeys)
+    if (!fullscreen && rangeKeys.isNotEmpty()) {
+        LaunchedEffect(windowStart, windowDuration, rangeKeys, guideGeneration, settings.epgOffsetMinutes) {
+            com.nuvio.tv.CanvasMotion.awaitIdle()
+            viewModel.ensureGuideRange(windowStart, windowStart + windowDuration, rangeKeys)
         }
     }
 
@@ -769,6 +771,7 @@ private fun LiveTvGuideScreenBody(
         delay(300)
         val from = (row - 6).coerceAtLeast(0)
         val to = (row + 14).coerceAtMost(channels.size)
+        com.nuvio.tv.CanvasMotion.awaitIdle()
         viewModel.loadCatchupArchive(channels.subList(from, to))
     }
     // Channels on screen with nothing from the guide file: ask the provider's API for them.
@@ -777,6 +780,7 @@ private fun LiveTvGuideScreenBody(
         delay(600)
         val from = (row - 6).coerceAtLeast(0)
         val to = (row + 14).coerceAtMost(channels.size)
+        com.nuvio.tv.CanvasMotion.awaitIdle()
         viewModel.loadMissingListings(channels.subList(from, to))
     }
     // Leaving full screen: the guide lands on the channel you were watching (in its group,
@@ -1002,6 +1006,7 @@ private fun LiveTvGuideScreenBody(
                 program.providerSourceIdentity == channel.stalkerRef.sourceIdentity)
         ) return@LaunchedEffect
         delay(300)
+        com.nuvio.tv.CanvasMotion.awaitIdle()
         viewModel.ensureChannelSchedule(channel.key)
     }
 
@@ -1026,6 +1031,7 @@ private fun LiveTvGuideScreenBody(
         val ch = headerChannel
         if (ch != null && com.nuvio.tv.livetv.data.LiveTvPosterResolver.isChannelFiller(ch, headerBlock?.program)) {
             delay(if (legacyGuide) 800L else 250L)
+            com.nuvio.tv.CanvasMotion.awaitIdle()
             value = viewModel.channelPoster(ch, headerBlock?.program)
             return@produceState
         }
@@ -1035,6 +1041,7 @@ private fun LiveTvGuideScreenBody(
         if (LiveTvRepository.isPlaceholderTitle(p.title)) return@produceState // channel logo
         value = p.icon
         delay(if (legacyGuide) 800L else 250L) // don't look up every show while scrolling quickly (slower on Android 8.0)
+        com.nuvio.tv.CanvasMotion.awaitIdle()
         viewModel.posterFor(p.title, p, headerChannel)?.let { value = it }
     }
 
@@ -1193,7 +1200,10 @@ private fun LiveTvGuideScreenBody(
     var backPressStartedHere by remember { mutableStateOf(false) }
     // Guide left alone for 2 minutes while a channel plays in the preview, with the guide itself
     // on screen (not a menu, a dialog or the side menu): back to full screen.
-    var lastKeyAt by remember { mutableStateOf(System.currentTimeMillis()) }
+    // A held remote can send dozens of events per second. Never subscribe the
+    // entire guide to its idle timer. Read the timestamp only in the timer coroutine.
+    val lastKeyAt = remember { androidx.compose.runtime.mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
+    val latestChannelKey = androidx.compose.runtime.rememberUpdatedState(focusedChannel?.key)
     var guideHasFocus by remember { mutableStateOf(false) }
     val windowFocused = androidx.compose.ui.platform.LocalWindowInfo.current.isWindowFocused
     val idleMinutes = GUIDE_IDLE_FULL_SCREEN_MINUTES
@@ -1202,7 +1212,7 @@ private fun LiveTvGuideScreenBody(
         !visibilityMode && !favoritesMode && !copyPickMode && !reorderActive && !epgUnassignedOnly) {
         focusedChannel?.let { stationChecks(viewModel, it.key, ui.alternatives(it.key)) }
     }
-    LaunchedEffect(windowFocused, fullscreen) { lastKeyAt = System.currentTimeMillis() }
+    LaunchedEffect(windowFocused, fullscreen) { lastKeyAt.longValue = android.os.SystemClock.elapsedRealtime() }
     // The ⚙ panel open counts as in use, and never stays up over full screen.
     LaunchedEffect(fullscreen) {
         if (fullscreen) {
@@ -1210,15 +1220,21 @@ private fun LiveTvGuideScreenBody(
             guideFiltersOpen = false
         }
     }
-    LaunchedEffect(idleMinutes, lastKeyAt, fullscreen, guideHasFocus, windowFocused, playback.channelKey, guideGearOpen, stationPicker) {
+    LaunchedEffect(idleMinutes, fullscreen, guideHasFocus, windowFocused, playback.channelKey, guideGearOpen, stationPicker) {
         if (idleMinutes <= 0 || fullscreen || guideGearOpen || stationPicker != null || !guideHasFocus || !windowFocused || playback.channelKey == null) return@LaunchedEffect
-        val wait = idleMinutes * 60_000L - (System.currentTimeMillis() - lastKeyAt)
-        delay(wait.coerceAtLeast(5_000L))
-        if (viewModel.playbackState.value.channelKey == null || viewModel.playbackState.value.error != null) return@LaunchedEffect
+        while (true) {
+            val observed = lastKeyAt.longValue
+            val wait = idleMinutes * 60_000L - (android.os.SystemClock.elapsedRealtime() - observed)
+            delay(wait.coerceAtLeast(5_000L))
+            if (observed != lastKeyAt.longValue) continue
+            val current = viewModel.playbackState.value
+            if (current.channelKey != null && current.error == null) break
+            androidx.compose.runtime.snapshotFlow { lastKeyAt.longValue }.first { it != observed }
+        }
         com.nuvio.tv.livetv.model.LiveTvLoadReport.add("Guide left alone for $idleMinutes min: full screen")
         // Same as going full screen yourself: remember where you were, and use the playing
         // channel's group so Up / Down work from it.
-        savedSpot = ui.selectedGroupId to focusedChannel?.key
+        savedSpot = ui.selectedGroupId to latestChannelKey.value
         viewModel.channelByKey(viewModel.playbackState.value.channelKey)?.let { playing ->
             viewModel.groupToShow(playing)?.let { viewModel.selectGroup(it) }
         }
@@ -1241,7 +1257,7 @@ private fun LiveTvGuideScreenBody(
             !guideGearOpen && manualRecordingFor == null && infoTarget == null && stationPicker == null && !searchOpen &&
             textPrompt == null && groupMenu == null && playlistMenu == null && !epgListsOpen
     ) { action ->
-        lastKeyAt = System.currentTimeMillis()
+        lastKeyAt.longValue = android.os.SystemClock.elapsedRealtime()
         fun unavailable() = com.nuvio.tv.livetv.record.LiveTvNotice.show(
             remoteContext.getString(com.nuvio.tv.R.string.remote_action_unavailable))
         when (action) {
@@ -1300,11 +1316,11 @@ private fun LiveTvGuideScreenBody(
             .guideBackdrop(settings.guideBackdrop)
             .onGloballyPositioned { rootBounds = it.boundsInRoot() }
             .onFocusChanged {
-                if (it.hasFocus && !guideHasFocus) lastKeyAt = System.currentTimeMillis()
+                if (it.hasFocus && !guideHasFocus) lastKeyAt.longValue = android.os.SystemClock.elapsedRealtime()
                 guideHasFocus = it.hasFocus
             }
             .onPreviewKeyEvent { e ->
-                lastKeyAt = System.currentTimeMillis()
+                lastKeyAt.longValue = android.os.SystemClock.elapsedRealtime()
                 // Full screen handles its own keys.
                 if (fullscreen) return@onPreviewKeyEvent false
                 val playingNow = playback.channelKey != null
@@ -2408,7 +2424,7 @@ private fun LiveTvGuideScreenBody(
             GroupedGuideChannelPicker(
                 viewModel, station, ui.alternatives(station.key), programs, playback.channelKey, now,
                 use24h = settings.use24HourClock,
-                onDismiss = { stationPicker = null; lastKeyAt = System.currentTimeMillis() },
+                onDismiss = { stationPicker = null; lastKeyAt.longValue = android.os.SystemClock.elapsedRealtime() },
                 onPick = { stationPicker = null; playChannel(it, exactFeed = true) },
             )
         }

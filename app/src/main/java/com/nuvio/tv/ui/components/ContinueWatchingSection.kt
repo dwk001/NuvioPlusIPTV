@@ -246,13 +246,13 @@ fun ContinueWatchingSection(
         }
 
         CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalBringIntoViewSpec) {
+        val focusIndices = com.nuvio.tv.ui.components.rememberVisibleFocusIndices(listState)
         LazyRow(
             modifier = Modifier
                 .fillMaxWidth()
                 .focusRequester(rowFocusRequester)
                 .focusRestorer {
-                    val visibleIndices = listState.layoutInfo.visibleItemsInfo
-                        .map { it.index }
+                    val visibleIndices = focusIndices.value
                         .filter { it in items.indices }
                     val idx = lastFocusedIndex.takeIf { it in visibleIndices }
                         ?: visibleIndices.firstOrNull()

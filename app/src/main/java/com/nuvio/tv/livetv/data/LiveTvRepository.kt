@@ -1311,7 +1311,6 @@ class LiveTvRepository @Inject constructor(
             rangeBusy.set(0)
             guideNowNext.removeAll(newlyHidden)
             guideRangeCache.removeAll(newlyHidden)
-            fullRangeChannels.removeAll(newlyHidden)
             _programs.value = _programs.value - newlyHidden
         }
         _guideGeneration.value++
@@ -1405,7 +1404,6 @@ class LiveTvRepository @Inject constructor(
         val viewport = guideViewport
         val kept = guideRangeCache.retain(programs, noBaseWindow,
             viewport.keys, viewport.window, trimBase, guideNowNext.programs(), pinnedGuideWindows())
-        fullRangeChannels.removeAll(kept.incomplete)
         return kept.programs
     }
 
@@ -1414,7 +1412,6 @@ class LiveTvRepository @Inject constructor(
         val viewport = guideViewport
         val retained = guideRangeCache.mergeBase(read, keep, noBaseWindow,
             viewport.keys, viewport.window, read, pinnedGuideWindows())
-        fullRangeChannels.removeAll(retained.incomplete)
         _programs.value = retained.programs
     }
 
@@ -1562,12 +1559,10 @@ class LiveTvRepository @Inject constructor(
         rangeBusy.set(token)
         if (!replacing) _programs.value = first
         browseRangeJob?.cancel()
-        fullRangeJob.getAndSet(null)?.cancel()
         rangeMutex.withLock {
             guideRangeCache.clear()
             guideNowNext.clear()
             if (pre != null) guideNowNext.record(pre.keys, first, at)
-            fullRangeChannels.clear()
         }
         _autoMatches.value = runCatching { guideDb.autoMatches() }.getOrDefault(_autoMatches.value)
         guideInDb = true
@@ -1778,12 +1773,6 @@ class LiveTvRepository @Inject constructor(
         }
     }
 
-    // ---------------------------------------------------------------- a group's full guide
-
-    /** Channels whose listings are loaded for the whole guide (as many days ahead as set). */
-    private val fullRangeJob = java.util.concurrent.atomic.AtomicReference<kotlinx.coroutines.Job?>()
-    private val fullRangeChannels = java.util.Collections.synchronizedSet(HashSet<String>())
-
     init {
         // Memory nearly full, or the app left the screen: keep now/next for every channel, but
         // let go of the extra guide hours of channels that aren't on screen. They're read from
@@ -1792,14 +1781,12 @@ class LiveTvRepository @Inject constructor(
     }
 
     private suspend fun releaseOffScreenGuide() {
-        fullRangeJob.getAndSet(null)?.cancel()
         if (!guideInDb) return
         rangeMutex.withLock {
             val viewport = guideViewport
             val kept = guideRangeCache.retain(_programs.value, noBaseWindow, viewport.keys, viewport.window,
                 basePrograms = guideNowNext.programs(), pinnedWindows = pinnedGuideWindows(),
                 maxChannels = 0, maxPrograms = 0)
-            fullRangeChannels.removeAll(kept.incomplete)
             if (kept.programs !== _programs.value) _programs.value = kept.programs
         }
     }
@@ -1832,80 +1819,6 @@ class LiveTvRepository @Inject constructor(
         } catch (failure: Exception) {
             Log.w(TAG, "Couldn't check provider guide coverage", failure)
             null
-        }
-    }
-
-    suspend fun ensureFullRange(channelKeys: List<String>) {
-        if (channelKeys.isNotEmpty()) readGuideAhead(false) { guideKeysFor(channelKeys).take(guidePrefetchLimit) }
-    }
-
-    internal suspend fun warmGuideWhileWatching(
-        playing: String, group: List<LiveChannel>, all: List<LiveChannel>
-    ) {
-        readGuideAhead(true) {
-            // Work outwards from playback, then fill spare room from other visible groups.
-            // Stop generating keys at the cache limit, even with tens of thousands of stations.
-            val anchor = guideKeyFor(playing)
-            val groupIndex = group.indexOfFirst { guideKeyFor(it.key) == anchor }
-            val allIndex = if (groupIndex < 0) all.indexOfFirst { guideKeyFor(it.key) == anchor } else 0
-            sequence {
-                yield(anchor)
-                if (groupIndex < 0 && allIndex >= 0) yieldAll(nearbyGuideKeys(all, allIndex).take(40))
-                yieldAll(nearbyGuideKeys(group, groupIndex.coerceAtLeast(0)))
-                yieldAll(nearbyGuideKeys(all, allIndex.coerceAtLeast(0)))
-            }.distinct().take(guidePrefetchLimit).toList()
-        }
-    }
-
-    private fun nearbyGuideKeys(rows: List<LiveChannel>, center: Int): Sequence<String> = sequence {
-        for (distance in rows.indices) {
-            rows.getOrNull(center + distance)?.let { yield(guideKeyFor(it.key)) }
-            if (distance > 0 && distance <= center) yield(guideKeyFor(rows[center - distance].key))
-        }
-    }
-
-    private suspend fun readGuideAhead(watching: Boolean, select: () -> List<String>) {
-        if (!guideInDb) return
-        val token = guideShowing.get()
-        withContext(if (watching) BackgroundWork.quiet else BackgroundWork.reads) {
-            val owner = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]!!
-            kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            fullRangeJob.getAndSet(owner)?.cancel()
-            owner.invokeOnCompletion { fullRangeJob.compareAndSet(owner, null) }
-            if (watching) delay(8_000)
-            if (token != guideShowing.get()) return@withContext
-            val keys = select()
-            val settings = prefs.currentSettings()
-            val now = System.currentTimeMillis() - settings.epgOffsetMinutes * 60_000L
-            val from = now - HOUR
-            val to = now + settings.epgFutureDays.coerceAtLeast(1) * 24 * HOUR
-            val todo = rangeMutex.withLock {
-                keys.filter { it !in fullRangeChannels || !guideRangeCache.covers(it, from, to - HOUR) }
-            }
-            for ((index, batch) in todo.chunked(if (watching) 16 else 40).withIndex()) {
-                if (watching) {
-                    if (index > 0) delay(750)
-                    BackgroundWork.awaitNoHeavy()
-                }
-                if (token != guideShowing.get()) return@withContext
-                kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                val got = browsingRange(from, to, light = lightPrograms, channels = batch) ?: return@withContext
-                rangeMutex.withLock {
-                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
-                    if (token != guideShowing.get()) return@withContext
-                    val merged = HashMap(_programs.value)
-                    batch.forEach { ch ->
-                        val list = got[ch].orEmpty()
-                        val cur = merged[ch]
-                        merged[ch] = if (list.isEmpty()) cur ?: return@forEach else addShows(cur, list)
-                    }
-                    guideRangeCache.record(batch, from, to)
-                    fullRangeChannels += batch
-                    _programs.value = retainGuideRanges(merged)
-                    // Stop when the program budget is reached instead of churning the cache.
-                    if (watching && keys.first() !in fullRangeChannels) return@withContext
-                }
-            }
         }
     }
 
@@ -2901,7 +2814,6 @@ class LiveTvRepository @Inject constructor(
                 rangeBusy.set(0)
                 guideRangeCache.clear()
                 guideNowNext.clear()
-                fullRangeChannels.clear()
                 _programs.value = emptyMap()
                 storedGuideMode.value = false
             }
@@ -3464,12 +3376,10 @@ class LiveTvRepository @Inject constructor(
                 guideRangeCache.clear()
                 guideNowNext.clear()
                 guideNowNext.record(mappedGuideKeys(), window, at)
-                fullRangeChannels.clear()
                 _programs.value = window
             }
             lightPrograms = true
             browseRangeJob?.cancel()
-            fullRangeJob.getAndSet(null)?.cancel()
             _guideGeneration.value++
             guideInDb = true
             storedGuideMode.value = true
@@ -3718,7 +3628,6 @@ class LiveTvRepository @Inject constructor(
             val token = guideShowing.incrementAndGet()
             rangeBusy.set(if (rereadBase) token else 0)
             browseRangeJob?.cancel()
-            fullRangeJob.getAndSet(null)?.cancel()
             if (guideInDb) {
                 val fp = guideFingerprint(settings, targets)
                 guideDb.setChannels(fp, changed, newLinks, newListings, { isPlaceholder(it) }, newAuto, guideParts(settings, targets, fp))
@@ -3733,7 +3642,6 @@ class LiveTvRepository @Inject constructor(
             guideRangeCache.removeAll(changed)
             guideNowNext.removeAll(changed)
             if (guideInDb) guideNowNext.record(changed.filter { it in mappedGuideKeys() }, remapped, at)
-            fullRangeChannels.removeAll(changed)
             token
         }
         _autoMatches.value = (_autoMatches.value - changed) + newAuto

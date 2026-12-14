@@ -6,6 +6,7 @@ import android.view.*
 import android.widget.TextView
 import androidx.compose.runtime.mutableStateOf
 import coil3.imageLoader
+import kotlinx.coroutines.flow.first
 
 internal class BurstDetector {
     private var last = -1L
@@ -21,6 +22,14 @@ internal class BurstDetector {
 
 // Main-thread only. Never consumes directional input or changes player settings.
 internal object CanvasMotion {
+    // Only optional work waits. Cached content, focus and playback stay available.
+    var constrained = false
+        private set
+
+    fun configure(lowRam: Boolean) {
+        constrained = lowRam
+    }
+
     private val keys = BurstDetector()
     private val main by lazy { Handler(Looper.getMainLooper()) }
     val rapid = mutableStateOf(false)
@@ -36,11 +45,13 @@ internal object CanvasMotion {
         if (keys.press(horizontal,event.eventTime,event.repeatCount) || rapid.value) {
             rapid.value = true
             main.removeCallbacks(end)
-            main.postDelayed(end,200L)
+            main.postDelayed(end, if (constrained) 300L else 200L)
         }
     }
     suspend fun awaitIdle() {
-        while (rapid.value) kotlinx.coroutines.delay(50)
+        if (rapid.value) {
+            androidx.compose.runtime.snapshotFlow { rapid.value }.first { !it }
+        }
     }
     private var meter: Meter? = null
     fun toggle(activity: Activity) {

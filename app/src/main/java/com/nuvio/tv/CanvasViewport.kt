@@ -92,7 +92,7 @@ internal class CanvasViewport {
 
     fun shelf(c:Canvas,w:Float,h:Float,selected:Int,count:Int,pad:Float,pitch:Float,
               title:(Int)->String, image:(Int)->Bitmap?) {
-        val first=(selected-1).coerceAtLeast(0)
+        val first = if (w - pad >= pitch * 2) maxOf(0, selected - 1) else selected
         var x=pad
         var i=first
         while(x<w && i<count) {
@@ -121,6 +121,25 @@ internal class CanvasViewport {
             }
             x+=pitch
             i++
+        }
+    }
+
+    fun games(c: Canvas, w: Float, h: Float, selected: Int, count: Int,
+              pitch: Float, title: (Int) -> String, detail: (Int) -> String) {
+        if (h <= 0f || w <= 0f || pitch <= 0f) return
+        val step = minOf(w, pitch)
+        val first = if (w >= step * 2) maxOf(0, selected - 1) else selected
+        var x = 0f
+        var index = first
+        while (x < w && index < count) {
+            val active = index == selected
+            paint.color = if (active) mint else 0xff1d3046.toInt()
+            c.drawRoundRect(x + 3, h * .06f, x + step - 3, h * .94f, 10f, 10f, paint)
+            val color = if (active) ink else white
+            label(c, title(index), x + step * .05f, h * .38f, step * .9f, h * .14f, color)
+            label(c, detail(index), x + step * .05f, h * .67f, step * .9f, h * .115f, color)
+            index++
+            x += step
         }
     }
 

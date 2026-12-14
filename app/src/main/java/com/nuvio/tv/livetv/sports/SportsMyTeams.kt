@@ -58,6 +58,7 @@ import com.nuvio.tv.livetv.ui.LiveText
 import com.nuvio.tv.livetv.ui.formatClock
 import com.nuvio.tv.ui.theme.NuvioTheme
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -199,6 +200,9 @@ internal fun MyTeamsRows(
     // Scrolling like Home's rows: the highlighted row's heading stays near the top (two rows show
     // whole), and in a row the highlighted game sits at the left edge (earlier games off screen).
     val density = androidx.compose.ui.platform.LocalDensity.current
+    val accessibility = androidx.compose.ui.platform.LocalContext.current
+        .getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+    val leftToRight = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Ltr
     val defaultSpec = androidx.compose.foundation.gestures.LocalBringIntoViewSpec.current
     val verticalSpec = remember(density, defaultSpec, columnState) {
         val inset = with(density) { ROW_TOP_INSET.toPx() }
@@ -323,50 +327,96 @@ internal fun MyTeamsRows(
                             val keyAt: (Int) -> String = { i -> "${row.key}|${row.events[i].id}" }
                             // The card you left this row on, by game (not by position, which shifts).
                             val lastOnRow = remember(row.key) { arrayOfNulls<String>(1) }
-                            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rowSpec) {
-                                LazyRow(
-                                    state = state,
-                                    // Coming back to a row: the exact game you left it on; the first
-                                    // time: the game on now or next (not whichever is under the row above).
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .focusRestorer {
-                                            val visible = state.layoutInfo.visibleItemsInfo.map { it.index }
-                                            val back = lastOnRow[0]?.let { id -> row.events.indexOfFirst { it.id == id } }?.takeIf { it >= 0 && it in visible }
-                                            val idx = back ?: row.startIndex.takeIf { it in visible } ?: visible.firstOrNull()
-                                            idx?.let { requesterFor(keyAt(it)) } ?: FocusRequester.Default
+                            val cursor = remember(row.events, state) { com.nuvio.tv.CanvasViewport() }
+                            val navigation = androidx.compose.runtime.rememberCoroutineScope()
+                            val pitch = with(density) { (222.dp + SportsSpace.Card).toPx() }
+                            // LazyRow can remeasure after a modifier change. Reuse the draw
+                            // node across layout passes and read updated labels only while drawing.
+                            val labels = androidx.compose.runtime.rememberUpdatedState(now)
+                            val hide = settings.hideScores
+                            val gameLayer = remember(cursor, pitch, use24h, hide) {
+                                cursor.layer { canvas, w, h, selected ->
+                                    games(canvas, w, h, selected, row.events.size, pitch,
+                                        { gameName(row.events[it]) },
+                                        { whenLabel(row.events[it], labels.value, use24h, hide) })
+                                }
+                            }
+                            val landing = remember(cursor) { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+                            androidx.compose.runtime.DisposableEffect(cursor) {
+                                onDispose {
+                                    cursor.cancel()
+                                    landing[0]?.cancel()
+                                }
+                            }
+                            Box(Modifier.fillMaxWidth().then(gameLayer).onFocusChanged {
+                                if (!it.hasFocus) cursor.cancel()
+                            }) {
+                                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rowSpec) {
+                                    val focusIndices = com.nuvio.tv.ui.components.rememberVisibleFocusIndices(state)
+                                    LazyRow(
+                                        state = state,
+                                        // Coming back to a row: the exact game you left it on; the first
+                                        // time: the game on now or next (not whichever is under the row above).
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusRestorer {
+                                                val visible = focusIndices.value
+                                                val back = lastOnRow[0]?.let { id -> row.events.indexOfFirst { it.id == id } }?.takeIf { it >= 0 && it in visible }
+                                                val idx = back ?: row.startIndex.takeIf { it in visible } ?: visible.firstOrNull()
+                                                idx?.let { requesterFor(keyAt(it)) } ?: FocusRequester.Default
+                                            }
+                                            .focusGroup(),
+                                        horizontalArrangement = Arrangement.spacedBy(SportsSpace.Card),
+                                        contentPadding = PaddingValues(start = 6.dp, end = 640.dp, top = 3.dp, bottom = 6.dp)
+                                    ) {
+                                        itemsIndexed(row.events, key = { _, ev -> ev.id }) { i, ev ->
+                                            val key = keyAt(i)
+                                            val focusOwner = remember(ev.id) { Any() }
+                                            androidx.compose.runtime.DisposableEffect(focusOwner) {
+                                                onDispose { GameFocus.changed(focusOwner, ev, false) }
+                                            }
+                                            RowCard(
+                                                ev = ev,
+                                                follows = follows,
+                                                now = now,
+                                                use24h = use24h,
+                                                hideScores = settings.hideScores,
+                                                channel = channelOf(ev),
+                                                playing = playing(ev),
+                                                columnState = columnState,
+                                                rowState = state,
+                                                onPreview = { previewId = ev.id },
+                                                modifier = Modifier
+                                                    .focusRequester(requesterFor(key))
+                                                    .onFocusChanged {
+                                                        if (it.isFocused) { lastOnRow[0] = ev.id; onFocusKey(key) }
+                                                        GameFocus.changed(focusOwner, ev, it.isFocused)
+                                                    }
+                                                    .onPreviewKeyEvent { keyEvent ->
+                                                        val event = keyEvent.nativeKeyEvent
+                                                        val step = when (event.keyCode) {
+                                                            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> -1
+                                                            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> 1
+                                                            else -> 0
+                                                        }
+                                                        if (event.action == android.view.KeyEvent.ACTION_DOWN) landing[0]?.cancel()
+                                                        cursor.handle(event, step, i, row.events.size, false,
+                                                            leftToRight && accessibility?.isTouchExplorationEnabled != true, { true }) { target ->
+                                                            if (target != i) {
+                                                                landing[0] = navigation.launch {
+                                                                    if (state.layoutInfo.visibleItemsInfo.none { it.index == target }) {
+                                                                        state.scrollToItem(target)
+                                                                    }
+                                                                    runCatching { requesterFor(keyAt(target)).requestFocus() }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    .steadyRowKeys(state, i, row.events.size) { j -> requesterFor(keyAt(j)) },
+                                                onClick = { onOpen(ev) },
+                                                onLongClick = { onQuickWatch(ev) }
+                                            )
                                         }
-                                        .focusGroup(),
-                                    horizontalArrangement = Arrangement.spacedBy(SportsSpace.Card),
-                                    contentPadding = PaddingValues(start = 6.dp, end = 640.dp, top = 3.dp, bottom = 6.dp)
-                                ) {
-                                    itemsIndexed(row.events, key = { _, ev -> ev.id }) { i, ev ->
-                                        val key = keyAt(i)
-                                        val focusOwner = remember(ev.id) { Any() }
-                                        androidx.compose.runtime.DisposableEffect(focusOwner) {
-                                            onDispose { GameFocus.changed(focusOwner, ev, false) }
-                                        }
-                                        RowCard(
-                                            ev = ev,
-                                            follows = follows,
-                                            now = now,
-                                            use24h = use24h,
-                                            hideScores = settings.hideScores,
-                                            channel = channelOf(ev),
-                                            playing = playing(ev),
-                                            columnState = columnState,
-                                            rowState = state,
-                                            onPreview = { previewId = ev.id },
-                                            modifier = Modifier
-                                                .focusRequester(requesterFor(key))
-                                                .onFocusChanged {
-                                                    if (it.isFocused) { lastOnRow[0] = ev.id; onFocusKey(key) }
-                                                    GameFocus.changed(focusOwner, ev, it.isFocused)
-                                                }
-                                                .steadyRowKeys(state, i, row.events.size) { j -> requesterFor(keyAt(j)) },
-                                            onClick = { onOpen(ev) },
-                                            onLongClick = { onQuickWatch(ev) }
-                                        )
                                     }
                                 }
                             }
@@ -395,7 +445,7 @@ private fun RowHeader(row: SportsRow, follows: SportsFollows, place: String? = n
         // Just to read (not a stop): where the team stands, from its league's table.
         place?.let { LiveText("  ·  $it", color = SportsLook.Dim, size = 12.sp, weight = FontWeight.Bold) }
         Spacer(Modifier.weight(1f))
-        val ahead = row.events.count { it.state != GameState.POST }
+        val ahead = remember(row.events) { row.events.count { it.state != GameState.POST } }
         LiveText(
             when (row.kind) {
                 SportsRow.Kind.UPCOMING -> "Everything you follow, soonest first"
@@ -436,6 +486,7 @@ internal fun RowCard(
     if (focused) {
         LaunchedEffect(ev.id, columnState, rowState) {
             delay(ROW_PREVIEW_DELAY_MS)
+            com.nuvio.tv.CanvasMotion.awaitIdle()
             snapshotFlow { !columnState.isScrollInProgress && !rowState.isScrollInProgress }.first { it }
             if (focused) onPreview()
         }
@@ -443,8 +494,8 @@ internal fun RowCard(
     val accent = NuvioTheme.colors.Secondary
     val league = SportsCatalog.league(ev.leagueId)
     val sport = league?.sport ?: Sport.OTHER
-    val sides = ev.ordered(sport)
-    val look = if (sides.size != 2) eventLook(ev, league) else null
+    val sides = remember(ev, sport) { ev.ordered(sport) }
+    val look = remember(ev, league) { if (sides.size != 2) eventLook(ev, league) else null }
     val premium = look?.premium == true
     val (round, place) = remember(ev.subtitle) { splitSubtitle(ev) }
     Column(

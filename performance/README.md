@@ -23,3 +23,13 @@ Results use median Android Activity Manager TotalTime, median Android meminfo PS
 The guide test uses a JSON object with positive integer channels, groups, programmes and guide_days. It generates synthetic listings with 30-minute duration across a subset of channels. It measures isolated injected key-down timestamps against the next presented frame and checks all 50 cursor positions. It assumes no other animations, shell input or overlays. The guide is an index and drawing test without live decoding, provider data parsing, or focus accessibility. The 50 ms p95 goal remains a separate requirement.
 
 The local-only optional sizing helper requires Python requests, defusedxml and Tk. It sends credentials only to the selected HTTPS provider and stores counts beside the script. Do not commit provider data or credentials.
+
+## Canvas V2 device checks
+
+Use an authorized Android TV running Canvas. Set ANDROID_HOME and put adb and javac on PATH. The runner uses SDK platform 35 and build tools 36.0.0. It temporarily copies a D-pad input helper to the device, removes it on exit, and resets only Canvas frame counters. It does not launch or install the app.
+
+Run `python performance/hold.py SERIAL home` from the first poster in a populated Modern Home row. For `sports`, start 13 cards into My Sports → Live & Upcoming. For `guide`, start at the first program in a group with at least 26 channels. Verify focus manually before and after each run.
+
+Each trial holds in one direction then reverses after release. Home and Sports send 12 repeats per direction. Guide sends 24. The first repeat is at 350 ms, then every 60 ms. Compare three trials on the same device with the same content, cache conditions, and preview state. Report frame counts, missed deadlines, and slow frame durations together. A compact viewport draws fewer frames, so counts alone cannot establish smoothness or input latency.
+
+For an idle check, wait until all animations finish on a static page without playing video. Add --idle to the command. The runner takes three five-second samples without sending any keys and flags continuous drawing at 24 fps or more across all samples.

@@ -22,6 +22,14 @@ class CanvasMotionTest {
         assertFalse(keys.press(false,900,0))
     }
 
+    @Test fun guideLoadsOnlyVisibleBlocksAndIgnoresStaleLayoutAfterJump() {
+        assertEquals(4..15, com.nuvio.tv.livetv.ui.guideRowWindow(26975, 2, 1 to 3))
+        assertEquals(24..35, com.nuvio.tv.livetv.ui.guideRowWindow(26975, 6, 1 to 3))
+        assertEquals(0..2, com.nuvio.tv.livetv.ui.guideRowWindow(3, 99, 18 to 22))
+        assertEquals(16..17, com.nuvio.tv.livetv.ui.guideRowWindow(18, 4, null))
+        assertTrue(com.nuvio.tv.livetv.ui.guideRowWindow(0, 0, null).isEmpty())
+    }
+
     @Test fun cursorBoundsAndWrap() {
         assertEquals(-1,advanceCursor(0,1,0,false))
         assertEquals(0,advanceCursor(0,-1,20,false))
@@ -52,6 +60,53 @@ class CanvasMotionTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300))
         assertEquals(listOf(3),landings)
     }
+    @Test fun longHoldClampsAtEdgeAndReversesWithoutIntermediateCommits() {
+        repeat(120) { assertTrue(press(it + 1)) }
+        assertTrue(view.handle(KeyEvent(0,0,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_LEFT,1),
+            -1,2,20,false,true,{true},{landings.add(it)}))
+        assertTrue(landings.isEmpty())
+        press(0,true)
+        assertEquals(listOf(18),landings)
+    }
+
+    @Test fun disabledCursorCancelsPendingFocus() {
+        press(1)
+        assertFalse(view.handle(KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_RIGHT),
+            1,2,20,false,false,{true},{landings.add(it)}))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500))
+        assertTrue(landings.isEmpty())
+    }
+
+    @Test fun constrainedTierExtendsQuietWindowAndRepeatRestartsIt() {
+        val main = shadowOf(Looper.getMainLooper())
+        val key = KeyEvent(0,0,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_DOWN,1)
+        try {
+            CanvasMotion.configure(true)
+            CanvasMotion.observe(key)
+            main.idleFor(Duration.ofMillis(220))
+            assertTrue(CanvasMotion.rapid.value)
+            CanvasMotion.observe(key)
+            main.idleFor(Duration.ofMillis(150))
+            assertTrue(CanvasMotion.rapid.value)
+            main.idleFor(Duration.ofMillis(151))
+            assertFalse(CanvasMotion.rapid.value)
+            CanvasMotion.configure(false)
+            CanvasMotion.observe(key)
+            main.idleFor(Duration.ofMillis(201))
+            assertFalse(CanvasMotion.rapid.value)
+        } finally {
+            CanvasMotion.configure(false)
+            main.idleFor(Duration.ofMillis(500))
+        }
+    }
+
+    @Test fun narrowSportsViewportIncludesCurrentSelectionAndOnlyVisibleLabels() {
+        val seen = mutableListOf<Int>()
+        view.games(android.graphics.Canvas(), 160f, 90f, 45, 50, 220f,
+            { seen.add(it); "Game" }, { "Today" })
+        assertEquals(listOf(45), seen)
+    }
+
     @Test fun disposalCancelsDelayedLanding() {
         press(1)
         view.cancel()

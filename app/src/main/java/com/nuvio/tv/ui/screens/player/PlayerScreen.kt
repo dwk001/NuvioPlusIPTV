@@ -231,7 +231,6 @@ fun PlayerScreen(
     PlayerSeekThumbsHook(viewModel)
     val playerBadges = rememberPlayerBadges(viewModel, uiState)
     val partyState by viewModel.party.state.collectAsState()
-    val partyPlayback by viewModel.party.playback.collectAsState()
     val partyAvailable by viewModel.party.available.collectAsState()
     val partyCanUse by viewModel.party.canUse.collectAsState()
     val partyProfile by viewModel.party.profile.collectAsState()
@@ -1819,7 +1818,12 @@ fun PlayerScreen(
         }
 
         partyState.party?.let { party ->
-            val waitingNames = if (partyPlayback?.paused == true && partyPlayback?.waiting == true) {
+            // Position updates are irrelevant to this pill. Observe only its two flags.
+            val status by remember(viewModel) {
+                viewModel.party.playback.map { (it?.paused == true) to (it?.waiting == true) }
+                    .distinctUntilChanged()
+            }.collectAsState(initial = false to false)
+            val waitingNames = if (status.first && status.second) {
                 PartySync.waitingMemberIds(party, emptySet())
                     .filter { it != party.memberId }
                     .mapNotNull { id -> party.member(id)?.displayName }
@@ -1835,7 +1839,7 @@ fun PlayerScreen(
                 message = when {
                     !party.connected -> stringResource(R.string.party_reconnecting)
                     waitingNames.isNotEmpty() -> stringResource(R.string.party_waiting_for, waitingNames.joinToString())
-                    partyPlayback?.waiting == true -> stringResource(R.string.party_waiting)
+                    status.second -> stringResource(R.string.party_waiting)
                     noticeText != null -> noticeText
                     partyPausedBehind -> stringResource(R.string.party_paused_for_you)
                     uiState.partyBehind -> uiState.partyBehindMs?.let { stringResource(R.string.party_behind, formatPlaybackTime(it)) }
