@@ -35,3 +35,9 @@ Each trial holds in one direction then reverses after release. Home and Sports s
 For an idle check, wait until all animations finish on a static page without playing video. Add --idle to the command. The runner takes three five-second samples without sending any keys and flags continuous drawing at 24 fps or more across all samples.
 
 Use --taps to send eight distinct presses 95 ms apart in each direction. Start at the first card for Home and My Sports or the first listing in the guide. The runner matches the injection timestamp to the next frame whose input stage starts afterwards. This is a proxy for response, not a measurement of when the correct pixels reach the TV. A zero is a missing sample, usually because Android retained only the last few frames. Verify the selected title before and after the run and report missing values separately. Wait for search, guide imports, and preview animations to finish before comparing steady-state results.
+
+### Reading burst timings
+
+With `--taps`, each direction starts a new sequence. The first 95 ms is labelled first, the remaining presses through 95 ms after the last press are moving, and subsequent work before the next sequence is settling. Counts use HandleInputStart through FrameCompleted. These exclude wait time before the UI thread handles input and differ from Android's deadline counter. Injection to next frame is a proxy and can include unrelated frames. Discard interrupted runs. Always check the screen, selection and the preview before comparing performance.
+
+On the TV layout, test the first Live & Upcoming game in My Sports. Press right, move down one row and back up. Check that the game and preview return to the same selection. Repeat with channel matching in progress. Use a normal install profile for release comparisons. A forced full compilation on a development device is a separate diagnostic.

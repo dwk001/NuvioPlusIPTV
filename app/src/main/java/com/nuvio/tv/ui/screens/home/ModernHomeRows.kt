@@ -566,10 +566,7 @@ internal fun ModernRowSection(
                 ?.let { anchor -> row.items.list.indexOfFirst { it.key == anchor } }
                 ?.takeIf { it >= 0 }
                 ?: focusStateCatalogRowScrollIndex
-            LazyListState(
-                firstVisibleItemIndex = restoredIndex,
-                prefetchStrategy = LazyListPrefetchStrategy(nestedPrefetchItemCount = NESTED_PREFETCH_COUNT)
-            )
+            com.nuvio.tv.LandingPrefetch.row(restoredIndex, NESTED_PREFETCH_COUNT)
         }
 
         val firstItemKey = row.items.list.firstOrNull()?.key
@@ -813,7 +810,7 @@ internal fun ModernRowSection(
                 null
             }
 
-            val viewport = remember(row.key, rowItemCount) { com.nuvio.tv.CanvasViewport() }
+            val viewport = remember(row.key, rowItemCount) { com.nuvio.tv.CanvasViewport(rowListState) }
             androidx.compose.runtime.DisposableEffect(viewport) { onDispose { viewport.cancel() } }
             val accessibility = context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
             val cw = row.key == MODERN_CONTINUE_WATCHING_ROW_KEY || row.key == MODERN_UPCOMING_ROW_KEY
@@ -842,12 +839,17 @@ internal fun ModernRowSection(
                             val actual = currentRowState.value.items.list
                             if (isActiveRow() && actual.getOrNull(target)?.key == row.items.list.getOrNull(target)?.key &&
                                 target in actual.indices) {
-                                rowListState.requestScrollToItem(target)
-                                onRowItemFocused(row.key,target,cw)
+                                val visible = rowListState.layoutInfo.visibleItemsInfo.any { it.index == target }
+                                if (visible) {
+                                    runCatching { itemFocusRequesters[target]?.requestFocus() }
+                                } else {
+                                    rowListState.requestScrollToItem(target)
+                                }
+                                if (rowFocusedIndex.value != target) onRowItemFocused(row.key,target,cw)
                             }
                         }
                     }
-                    .then(viewport.layer { c,w,h,index ->
+                    .then(viewport.rowLayer(rowListState) { c,w,h,index ->
                         val pitch = (rowListState.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: 0)
                             .toFloat().coerceIn(w/8f,w*.44f) * 1.06f
                         shelf(c,w,h,index,rowItemCount,padPx,pitch,

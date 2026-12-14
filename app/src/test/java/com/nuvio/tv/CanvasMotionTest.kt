@@ -122,6 +122,41 @@ class CanvasMotionTest {
         return handled
     }
 
+    @Test fun landingPreparationIsBoundedByScreenMemoryAndListEnd() {
+        assertEquals(7..10, landingRange(7, 50, 960, 240, false))
+        assertEquals(7..8, landingRange(7, 50, 960, 240, true))
+        assertEquals(7..7, landingRange(7, 8, 960, 240, false))
+        assertTrue(landingRange(8, 8, 960, 240, false).isEmpty())
+        assertTrue(landingRange(0, 8, 960, 0, false).isEmpty())
+    }
+
+    @Test fun immediateRowDrawsFirstPressAndCommitsOnlyFinalSelection() {
+        val row = CanvasViewport(immediate = true)
+        fun move(time: Long, step: Int): Boolean {
+            val code = if (step > 0) KeyEvent.KEYCODE_DPAD_RIGHT else KeyEvent.KEYCODE_DPAD_LEFT
+            return row.navigate(KeyEvent(time, time, KeyEvent.ACTION_DOWN, code, 0),
+                step, 0, 20, false, true, { true }, { opened.add(it) }, { landings.add(it) })
+        }
+        assertFalse(move(10, -1))
+        assertTrue(move(200, 1))
+        assertTrue(move(295, 1))
+        assertTrue(move(390, -1))
+        assertTrue(landings.isEmpty())
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(151))
+        assertEquals(listOf(1), landings)
+    }
+
+    @Test fun immediateRowSelectsFirstDestinationBeforeFocusMoves() {
+        val row = CanvasViewport(immediate = true)
+        fun key(code: Int, action: Int, step: Int) = row.navigate(
+            KeyEvent(100, 100, action, code, 0), step, 4, 20, false, true,
+            { true }, { opened.add(it) }, { landings.add(it) })
+        for (action in 0..1) assertTrue(key(KeyEvent.KEYCODE_DPAD_LEFT, action, -1))
+        for (action in 0..1) assertTrue(key(KeyEvent.KEYCODE_DPAD_CENTER, action, 0))
+        assertEquals(listOf(3), opened)
+        assertEquals(opened, landings)
+    }
+
     @Test fun isolatedTapsStayNativeAndBurstsCommitOnlyOnce() {
         assertFalse(tap(100, 1))
         assertFalse(tap(400, 1))

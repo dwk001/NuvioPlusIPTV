@@ -154,6 +154,10 @@ internal fun MyTeamsRows(
     }
     fun playing(ev: SportsEvent) = ev.id == playingId
     fun channelOf(ev: SportsEvent) = matches[ev.id]?.firstOrNull()?.channel?.name ?: ev.broadcasts.firstOrNull()
+    val tvRows = androidx.compose.ui.platform.LocalConfiguration.current.uiMode and
+        android.content.res.Configuration.UI_MODE_TYPE_MASK == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION &&
+        androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Ltr &&
+        androidx.compose.ui.platform.LocalContext.current.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isTouchExplorationEnabled != true
     val heroes = page.heroes
     var heroIndex by remember { mutableStateOf(0) }
     val heroAt = heroIndex.coerceIn(0, (heroes.size - 1).coerceAtLeast(0))
@@ -168,7 +172,7 @@ internal fun MyTeamsRows(
     // No big card while the window is in use: the highlight starts on the first row instead.
     val firstRowReq: () -> FocusRequester? = {
         page.rows.firstOrNull { it.events.isNotEmpty() }?.let { r ->
-            requesterFor("${r.key}|${r.events[r.startIndex.coerceIn(0, r.events.size - 1)].id}")
+            if (tvRows) requesterFor("strip|${r.key}") else requesterFor("${r.key}|${r.events[r.startIndex.coerceIn(0, r.events.size - 1)].id}")
         }
     }
     suspend fun focusTop(back: FocusRequester?): Boolean {
@@ -189,7 +193,9 @@ internal fun MyTeamsRows(
         val jump = jumpToHero != handledJump
         if (!jump && (focusedOnce || !autoFocus)) return@LaunchedEffect
         if (!jump && hero == null && page.rows.isEmpty() && !follows.isEmpty) return@LaunchedEffect
-        val back = if (!jump && returning) lastFocus?.let { requesterFor(it) } else null
+        val back = if (!jump && returning) lastFocus?.let {
+            requesterFor(if (tvRows && it.startsWith("strip|")) it.substringBeforeLast('|') else it)
+        } else null
         if (focusTop(back)) {
             handledJump = jumpToHero
             focusedOnce = true
@@ -322,12 +328,17 @@ internal fun MyTeamsRows(
                                 "No games found for ${row.title} yet. They show here as soon as the schedule has them.",
                                 color = SportsLook.Dim, size = 12.sp, modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
                             )
+                        } else if (tvRows) {
+                            val id = "strip|${row.key}"
+                            TvGameStrip(row, requesterFor(id), lastFocus?.takeIf { it.startsWith("$id|") }?.removePrefix("$id|"),
+                                follows, matches, now, use24h, settings.hideScores, playingId,
+                                { onFocusKey("$id|${it.id}") }, { previewId = it.id }, onOpen, onQuickWatch)
                         } else {
                             val state = rowState(row.key, row.startIndex)
                             val keyAt: (Int) -> String = { i -> "${row.key}|${row.events[i].id}" }
                             // The card you left this row on, by game (not by position, which shifts).
                             val lastOnRow = remember(row.key) { arrayOfNulls<String>(1) }
-                            val cursor = remember(row.events, state) { com.nuvio.tv.CanvasViewport() }
+                            val cursor = remember(row.events, state) { com.nuvio.tv.CanvasViewport(state) }
                             val navigation = androidx.compose.runtime.rememberCoroutineScope()
                             val pitch = with(density) { (222.dp + SportsSpace.Card).toPx() }
                             // LazyRow can remeasure after a modifier change. Reuse the draw
@@ -335,10 +346,20 @@ internal fun MyTeamsRows(
                             val labels = androidx.compose.runtime.rememberUpdatedState(now)
                             val hide = settings.hideScores
                             val gameLayer = remember(cursor, pitch, use24h, hide) {
-                                cursor.layer { canvas, w, h, selected ->
+                                val lines = android.util.LruCache<Int, Pair<String, String>>(12)
+                                var stamp = Long.MIN_VALUE
+                                fun line(i: Int): Pair<String, String> {
+                                    val tick = labels.value
+                                    if (stamp != tick) {
+                                        stamp = tick
+                                        lines.evictAll()
+                                    }
+                                    return lines.get(i) ?: (gameName(row.events[i]) to
+                                        whenLabel(row.events[i], tick, use24h, hide)).also { lines.put(i, it) }
+                                }
+                                cursor.rowLayer(state) { canvas, w, h, selected ->
                                     games(canvas, w, h, selected, row.events.size, pitch,
-                                        { gameName(row.events[it]) },
-                                        { whenLabel(row.events[it], labels.value, use24h, hide) })
+                                        { line(it).first }, { line(it).second })
                                 }
                             }
                             val landing = remember(cursor) { arrayOfNulls<kotlinx.coroutines.Job>(1) }

@@ -86,6 +86,20 @@ def main():
                     gaps = [min((end - t for begin, end in frames if t <= begin <= end < t + 1000000000),
                                 default=0) / 1000000 for t in taps]
                     print("Injection to next frame (ms, 0 = missing)", [round(g) for g in gaps])
+                    if len(taps) == 2 * count:
+                        # Measure all frames, including work after key release. Android
+                        # retains a limited history so print sample counts as well.
+                        buckets = {"first": [], "moving": [], "settling": []}
+                        for begin, end in frames:
+                            if begin < taps[0] or end < begin:
+                                continue
+                            offset = count if begin >= taps[count] else 0
+                            phase = ("first" if begin < taps[offset + 1] else
+                                     "moving" if begin < taps[offset + count - 1] + 95000000 else "settling")
+                            buckets[phase].append((end - begin) / 1000000)
+                        for phase, values in buckets.items():
+                            print(phase, "frames", len(values), "over 16.7ms", sum(v > 16.7 for v in values),
+                                  "max ms", round(max(values, default=0)))
                 for line in stats.split("---PROFILEDATA---")[0].splitlines():
                     if line.startswith(("Total frames", "90th percentile", "95th percentile",
                                         "99th percentile", "Number Slow UI", "Number Frame deadline")):

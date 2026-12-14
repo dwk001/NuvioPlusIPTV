@@ -22,15 +22,27 @@ internal fun advanceCursor(index:Int, step:Int, count:Int, wrap:Boolean):Int {
     return if (wrap) (next + count) % count else next.coerceIn(0,count-1)
 }
 
-// Normal taps go to the focus tree. Coalesce repeated taps locally within a single list.
+// Rows with a visible-card overlay can draw immediately. Other lists wait for a burst.
 // Only the draw phase reads position. Commit once on release or missing key-up.
-internal class CanvasViewport {
+internal class CanvasViewport(private val row: androidx.compose.foundation.lazy.LazyListState? = null, private val immediate: Boolean = row != null) {
     private val position = mutableIntStateOf(-1)
     private val handler = Handler(Looper.getMainLooper())
     private var land: ((Int)->Unit)? = null
     private var lastTap = -1L
     private var tapping = false
     private var selecting = false
+    private val prefetch = row?.let { LandingPrefetch.of(it) }
+    private val release = Runnable { prefetch?.clear() }
+    private val prepare = Runnable {
+        if (row != null && position.intValue >= 0) prefetch?.prepare(row, position.intValue)
+    }
+    private fun reschedule() {
+        if (prefetch == null) return
+        handler.removeCallbacks(prepare)
+        handler.removeCallbacks(release)
+        prefetch.clear()
+        handler.postDelayed(prepare, 108)
+    }
     private val timeout = Runnable { finish() }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val text = TextPaint(Paint.ANTI_ALIAS_FLAG)
@@ -41,6 +53,12 @@ internal class CanvasViewport {
     private val white = 0xfff5f8ff.toInt()
 
     fun cancel() {
+        reset()
+        handler.removeCallbacks(release)
+        prefetch?.clear()
+    }
+    private fun reset() {
+        handler.removeCallbacks(prepare)
         handler.removeCallbacks(timeout)
         tapping = false
         selecting = false
@@ -51,8 +69,11 @@ internal class CanvasViewport {
     private fun finish() {
         val index=position.intValue
         val action=land
-        cancel()
-        if(index>=0) action?.invoke(index)
+        reset()
+        if (index >= 0) {
+            if (prefetch != null) handler.postDelayed(release, 300)
+            action?.invoke(index)
+        }
     }
     // The cursor belongs to a particular row. A tap elsewhere can never start a burst here.
     // Do not restart layout for each UP. Resolve OK against the visible cursor, even
@@ -85,7 +106,7 @@ internal class CanvasViewport {
         if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
             val close = lastTap >= 0 && event.eventTime - lastTap in 0..145
             lastTap = event.eventTime
-            if (!close && current < 0) return false
+            if (!immediate && !close && current < 0) return false
             if (start !in 0 until count && current < 0) return false
             val origin = if (current >= 0) current else start
             val target = advanceCursor(origin, step, count, wrap)
@@ -98,7 +119,8 @@ internal class CanvasViewport {
             land = commit
             position.intValue = target
             handler.removeCallbacks(timeout)
-            handler.postDelayed(timeout, 150)
+            reschedule()
+            handler.postDelayed(timeout, if (prefetch != null) 182 else 150)
             return true
         }
         if (event.action == KeyEvent.ACTION_UP && tapping && current >= 0) return true
@@ -123,9 +145,49 @@ internal class CanvasViewport {
         land=commit
         position.intValue=target
         handler.removeCallbacks(timeout)
+        reschedule()
         handler.postDelayed(timeout,260)
         return true
     }
+
+    // Use the existing display lists while the destination is completely visible.
+    // Offset zero in LazyRow is after its leading content padding.
+    fun rowLayer(state: androidx.compose.foundation.lazy.LazyListState,
+                 block:CanvasViewport.(Canvas,Float,Float,Int)->Unit):Modifier =
+        Modifier.drawWithContent {
+            val index = position.intValue
+            if (index < 0) {
+                drawContent()
+                return@drawWithContent
+            }
+            val info = state.layoutInfo
+            val item = info.visibleItemsInfo.firstOrNull { it.index == index }
+            val x = (item?.offset ?: 0) - info.viewportStartOffset
+            val right = x + (item?.size ?: 0)
+            val c = drawContext.canvas.nativeCanvas
+            val w = size.width
+            val h = size.height
+            if (item != null && x >= 0 && right <= w && right > x) {
+                drawContent()
+                paint.color = 0x88000000.toInt()
+                c.drawRect(0f, 0f, x.toFloat(), h, paint)
+                c.drawRect(right.toFloat(), 0f, w, h, paint)
+                paint.color = mint
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 3f * density
+                val inset = paint.strokeWidth / 2
+                c.drawRoundRect(x + inset, inset, right - inset, h - inset,
+                    10f * density, 10f * density, paint)
+                paint.style = Paint.Style.FILL
+            } else {
+                val saved = c.save()
+                try {
+                    c.clipRect(0f, 0f, w, h)
+                    c.drawColor(ink)
+                    block(c, w, h, index)
+                } finally { c.restoreToCount(saved) }
+            }
+        }
 
     fun layer(block:CanvasViewport.(Canvas,Float,Float,Int)->Unit):Modifier = Modifier.drawWithContent {
         val index=position.intValue

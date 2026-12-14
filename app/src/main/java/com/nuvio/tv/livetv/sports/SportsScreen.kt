@@ -758,7 +758,7 @@ fun SportsScreen(
                 onTopBarFocus = { topBarFocused = it },
                 events = events,
                 rowsState = rowsState,
-                rowState = { key, start -> rowStates.getOrPut(key) { androidx.compose.foundation.lazy.LazyListState(start) } },
+                rowState = { key, start -> rowStates.getOrPut(key) { com.nuvio.tv.LandingPrefetch.row(start) } },
                 lastRowFocus = rowFocus[0],
                 onRowFocus = { rowFocus[0] = it },
                 rowsReturning = rowsReturning,
