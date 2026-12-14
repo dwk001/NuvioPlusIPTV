@@ -16,7 +16,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
@@ -88,6 +89,9 @@ internal fun GuideRowStrip(
             tag = base.copy(fontSize = 10.sp, fontWeight = FontWeight.ExtraBold)
         )
     }
+    val tilePaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+    val plain = canvasPaint(titleSize, FontWeight.Normal)
+    val shortened = remember(plain) { android.util.LruCache<Pair<String, Int>, String>(48) }
     Canvas(Modifier.fillMaxSize()) {
         val outer = 3.dp.toPx()
         val pad = 10.dp.toPx()
@@ -99,9 +103,28 @@ internal fun GuideRowStrip(
             val left = item.x.toPx() + outer
             val w = item.width.toPx() - outer * 2
             if (w <= 0f || left > size.width || left + w < 0f) continue
-            drawTile(item, left, w, h, r, stroke)
+            val surface = drawContext.canvas.nativeCanvas
+            tilePaint.style = android.graphics.Paint.Style.FILL
+            tilePaint.color = item.fill.toArgb()
+            surface.drawRoundRect(left, 0f, left+w, h, r, r, tilePaint)
+            tilePaint.style = android.graphics.Paint.Style.STROKE
+            tilePaint.strokeWidth = stroke
+            tilePaint.color = item.edge.toArgb()
+            val inset = stroke / 2f
+            if (w > stroke) surface.drawRoundRect(left+inset, inset, left+w-inset, h-inset, r, r, tilePaint)
             val inner = (w - pad * 2).toInt()
-            if (inner > 8) drawContent(
+            if (inner > 8 && !item.liveTag && !item.newTag && !item.recording &&
+                !item.catchup && !item.reminder && !item.italic && item.episode == null &&
+                item.subtitle == null && item.title.all { it.code in 32..126 } &&
+                layoutDirection == androidx.compose.ui.unit.LayoutDirection.Ltr
+            ) {
+                val key = item.title to inner
+                val title = shortened.get(key) ?: android.text.TextUtils.ellipsize(
+                    item.title, plain, inner.toFloat(), android.text.TextUtils.TruncateAt.END
+                ).toString().also { shortened.put(key, it) }
+                plain.color = item.text.toArgb()
+                surface.drawText(title, left+pad, (h-plain.ascent()-plain.descent())/2f, plain)
+            } else if (inner > 8) drawContent(
                 item, left + pad, inner, h, measurer, styles, gap,
                 dotSize.toPx(), iconSize.toPx(), bell, replay, secondary, onSecondary
             )
@@ -111,19 +134,6 @@ internal fun GuideRowStrip(
 }
 
 private class StripStyles(val title: TextStyle, val italic: TextStyle, val small: TextStyle, val tag: TextStyle)
-
-private fun DrawScope.drawTile(item: StripItem, left: Float, w: Float, h: Float, r: Float, stroke: Float) {
-    drawRoundRect(item.fill, topLeft = Offset(left, 0f), size = Size(w, h), cornerRadius = CornerRadius(r, r))
-    // The glass edge, inside the tile (as the tiles' own outline was).
-    val ir = r
-    drawRoundRect(
-        item.edge,
-        topLeft = Offset(left + stroke / 2f, stroke / 2f),
-        size = Size((w - stroke).coerceAtLeast(1f), (h - stroke).coerceAtLeast(1f)),
-        cornerRadius = CornerRadius(ir, ir),
-        style = Stroke(stroke)
-    )
-}
 
 private fun DrawScope.drawProgress(left: Float, w: Float, h: Float, r: Float, stroke: Float, f: Float, color: Color) {
     val barH = 3.dp.toPx()

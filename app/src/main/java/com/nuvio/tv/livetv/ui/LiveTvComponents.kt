@@ -100,6 +100,13 @@ internal fun LiveText(
     shadow: Boolean = false,
     lineHeight: TextUnit = TextUnit.Unspecified
 ) {
+    if (maxLines == 1 && !marquee && !shadow && align == null && size.isSp &&
+        lineHeight == TextUnit.Unspecified && text.isNotEmpty() && text.all { it.code in 32..126 } &&
+        androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Ltr
+    ) {
+        CanvasLabel(text, modifier, color, size, weight)
+        return
+    }
     Text(
         style = if (shadow) androidx.compose.material3.LocalTextStyle.current.copy(shadow = TEXT_OVER_PICTURE) else androidx.compose.material3.LocalTextStyle.current,
         text = text,

@@ -1,5 +1,8 @@
 package com.nuvio.tv.ui.components
 
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+
 import com.nuvio.tv.domain.model.isSeriesLikeType
 import com.nuvio.tv.ui.screens.home.LocalHomeContinueWatchingDownload
 import com.nuvio.tv.ui.screens.home.contentType
@@ -104,7 +107,7 @@ private val CwNewEpisodeBadgeColor = Color(0xFF1D4ED8)
 internal val CwNewSeasonBadgeColor = Color(0xFFB45309)
 internal val CwPremiereBadgeColor = Color(0xFF7C3AED)
 
-/** URLs that failed to load — skip them immediately on next recomposition. */
+/** URLs that failed to load â€” skip them immediately on next recomposition. */
 internal val brokenImageUrls = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
 // How long a focused card waits before its title starts scrolling, so briefly passing focus stays still.
@@ -205,7 +208,7 @@ fun ContinueWatchingSection(
                     style = MaterialTheme.typography.headlineMedium,
                     color = NuvioTheme.colors.TextPrimary
                 )
-                // Live TV fork: "Live TV ▲" hint when this is the top row.
+                // Live TV fork: "Live TV â–²" hint when this is the top row.
                 com.nuvio.tv.livetv.home.LiveTvHomeHint()
             }
         }
@@ -817,7 +820,7 @@ fun ContinueWatchingCard(
                         fallback = backgroundPainter,
                         contentScale = ContentScale.Crop,
                         onError = {
-                            // Primary image failed (e.g. broken thumbnail URL) — remember and try fallback.
+                            // Primary image failed (e.g. broken thumbnail URL) â€” remember and try fallback.
                             if (!usesFallbackImage && effectiveImageModel != null) {
                                 brokenImageUrls.add(effectiveImageModel)
                                 if (fallbackImageModel != null && fallbackImageModel != effectiveImageModel) {
@@ -886,21 +889,7 @@ fun ContinueWatchingCard(
                                 }
                             )
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(1.5.dp))
-                                .height(3.dp)
-                                .background(Color.Black.copy(alpha = 0.3f))
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(progressFraction)
-                                    .clip(RoundedCornerShape(1.5.dp))
-                                    .height(3.dp)
-                                    .background(NuvioTheme.colors.Secondary)
-                            )
-                        }
+                        CanvasProgress(progressFraction)
                     }
                 }
             }
@@ -1083,21 +1072,7 @@ private fun WideCardContent(
                     .alpha(if (hasProgress) 1f else 0f),
                 verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xxs)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(1.5.dp))
-                        .height(3.dp)
-                        .background(Color.Black.copy(alpha = 0.3f))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth(progressFraction)
-                            .clip(RoundedCornerShape(1.5.dp))
-                            .height(3.dp)
-                            .background(NuvioTheme.colors.Secondary)
-                    )
-                }
+                CanvasProgress(progressFraction)
                 Text(
                     text = badgeText,
                     style = MaterialTheme.typography.labelSmall,
@@ -1304,5 +1279,21 @@ internal fun formatRemainingTime(
         hours > 0 -> strHoursMinLeft.format(hours, minutes)
         minutes > 0 -> strMinLeft.format(minutes)
         else -> strAlmostDone
+    }
+}
+
+@Composable
+private fun CanvasProgress(fraction: Float) {
+    val accent = NuvioTheme.colors.Secondary
+    val paint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+    androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(3.dp)) {
+        val surface = drawContext.canvas.nativeCanvas
+        val radius = size.height / 2f
+        paint.color = 0x4D000000
+        surface.drawRoundRect(0f, 0f, size.width, size.height, radius, radius, paint)
+        paint.color = accent.toArgb()
+        val w = size.width * fraction.coerceIn(0f, 1f)
+        val x = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) size.width - w else 0f
+        surface.drawRoundRect(x, 0f, x+w, size.height, radius, radius, paint)
     }
 }

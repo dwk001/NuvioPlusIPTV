@@ -22,6 +22,10 @@ class UpdateRepository @Inject constructor(
 ) {
 
     suspend fun getLatestUpdate(channel: UpdateChannel): Result<AppUpdate> {
+        // Canvas previews are updated manually, never through the stable Shield feed.
+        if (BuildConfig.APPLICATION_ID == "com.dwk001.nuvio.canvas") {
+            return Result.failure(NoEligibleUpdateException(channel))
+        }
         if (BuildConfig.APPLICATION_ID == "com.dwk001.nuvio.shield") {
             return runCatching {
                 val response = gitHubReleaseApi.getReleases(owner = "dwk001", repo = "NuvioPlusIPTV")

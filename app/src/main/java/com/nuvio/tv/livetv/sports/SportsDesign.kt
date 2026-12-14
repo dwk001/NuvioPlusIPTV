@@ -36,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.focus.onFocusChanged
@@ -149,6 +151,9 @@ internal fun Modifier.sportsFrame(
     val cardShape = RoundedCornerShape(radius)
     val fill = if (chosen) lerp(background, NuvioTheme.colors.Secondary, 0.26f) else background
     val ring = NuvioTheme.focusRing.brush()
+    val edgePaint = remember { android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        style = android.graphics.Paint.Style.STROKE
+    } }
     val focusScale = if (focused) 1.02f else 1f
     val frame = if (clipContent) {
         graphicsLayer {
@@ -170,7 +175,12 @@ internal fun Modifier.sportsFrame(
             val box = Size(size.width - w, size.height - w)
             val corner = CornerRadius((radius.toPx() - w / 2).coerceAtLeast(0f))
             if (focused) drawRoundRect(ring, topLeft = topLeft, size = box, cornerRadius = corner, style = Stroke(w))
-            else drawRoundRect(if (playing) accent else SportsLook.Border, topLeft = topLeft, size = box, cornerRadius = corner, style = Stroke(w))
+            else {
+                edgePaint.color = (if (playing) accent else SportsLook.Border).toArgb()
+                edgePaint.strokeWidth = w
+                drawContext.canvas.nativeCanvas.drawRoundRect(w/2, w/2, size.width-w/2, size.height-w/2,
+                    corner.x, corner.y, edgePaint)
+            }
         }
 }
 
