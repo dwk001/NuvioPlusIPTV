@@ -135,9 +135,6 @@ internal fun ModernHomeRowsList(
     onPendingRowFocusCleared: () -> Unit,
     onActiveRowKeyChange: (String?) -> Unit,
     onActiveItemIndexChange: (Int) -> Unit,
-    lastHeroNavigationAtMs: State<Long>,
-    onLastHeroNavigationAtMsChange: (Long) -> Unit,
-    onHeroFocusSettleDelayChange: (Long) -> Unit,
     lastFocusedContinueWatchingIndex: State<Int>,
     onLastFocusedContinueWatchingIndexChange: (Int) -> Unit,
     focusedCatalogSelection: State<FocusedCatalogSelection?>,
@@ -186,6 +183,7 @@ internal fun ModernHomeRowsList(
             .distinctUntilChanged()
             .debounce(240L) // VERTICAL_PREFETCH_DEBOUNCE_MS
             .collect { lastVisibleRowIndex ->
+                com.nuvio.tv.CanvasMotion.awaitIdle()
                 withContext(Dispatchers.IO) {
                     for (rowOffset in 1..prefetchAheadRows) {
                         val row = latestCarouselRowsForImagePrefetch.value.list
@@ -283,6 +281,9 @@ internal fun ModernHomeRowsList(
         LocalFastScrollActive provides isFastScrolling,
         LocalVerticalRowsScrolling provides isVerticalRowsScrollingState
     ) {
+        val rail = remember(carouselRows.list.size) { com.nuvio.tv.CanvasViewport() }
+        androidx.compose.runtime.DisposableEffect(rail) { onDispose { rail.cancel() } }
+        val accessibility = context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
         LazyColumn(
             state = verticalRowListState,
             modifier = modifier
@@ -291,9 +292,35 @@ internal fun ModernHomeRowsList(
                 .height(rowsViewportHeight)
                 .padding(bottom = catalogBottomPadding)
                 .clipToBounds()
+                .then(rail.layer { c,w,h,index ->
+                    rail(c,w,h,index,carouselRows.list.size,
+                        { carouselRows.list[it].title },
+                        { i ->
+                            val r = carouselRows.list[i]
+                            r.items.list.getOrNull(focusedItemByRowMap[r.key] ?: 0)?.title.orEmpty()
+                        })
+                })
                 .focusRequester(contentFocusRequester)
                 .focusRestorer { focusRestorerRequester() }
                 .onPreviewKeyEvent { event ->
+                    val step = when (event.key) {
+                        Key.DirectionUp -> -1
+                        Key.DirectionDown -> 1
+                        else -> 0
+                    }
+                    val current = if (step == 0) -1 else carouselRows.list.indexOfFirst { it.key == activeRowKey.value }
+                    val eligible = layoutDirection == LayoutDirection.Ltr && accessibility?.isTouchExplorationEnabled != true
+                    if (rail.handle(event.nativeKeyEvent,step,current,carouselRows.list.size,false,
+                            eligible && (step == 0 || current >= 0),
+                            { i -> val r = carouselRows.list[i]
+                                !com.nuvio.tv.livetv.home.isLiveHomeRowKey(r.key) && r.items.list.isNotEmpty()
+                            }) { target ->
+                            val r = carouselRows.list[target]
+                            val index = (focusedItemByRowMap[r.key] ?: 0).coerceIn(0,r.items.list.lastIndex)
+                            verticalRowListState.requestScrollToItem(target)
+                            latestOnActiveRowKeyChange.value(r.key)
+                            latestOnActiveItemIndexChange.value(index)
+                        }) return@onPreviewKeyEvent true
                     val firstRowKey = carouselRows.list.firstOrNull()?.key
                     val lastRowKey = carouselRows.list.lastOrNull()?.key
                     // Live TV fork: not when the Live TV row is waiting above the top row (with no
@@ -324,6 +351,7 @@ internal fun ModernHomeRowsList(
                     false
                 }
                 .dpadVerticalFastScroll(
+                    throttleHorizontalRepeats = false,
                     scrollableState = verticalRowListState,
                     onFastScrollingChanged = onFastScrollingChanged,
                     shouldHaltForward = {
@@ -397,15 +425,6 @@ internal fun ModernHomeRowsList(
                         val itemChanged = activeItemIndex.value != index
                         
                         if (rowBecameActive || itemChanged) {
-                            val now = System.currentTimeMillis()
-                            val timeSinceLastHeroNav = now - lastHeroNavigationAtMs.value
-                            onHeroFocusSettleDelayChange(
-                                if (lastHeroNavigationAtMs.value != 0L &&
-                                    timeSinceLastHeroNav in 1 until 130L // MODERN_HERO_RAPID_NAV_THRESHOLD_MS
-                                ) 400L // MODERN_HERO_RAPID_NAV_SETTLE_MS
-                                else 450L // MODERN_HERO_FOCUS_DEBOUNCE_MS
-                            )
-                            onLastHeroNavigationAtMsChange(now)
                             onActiveRowKeyChange(rowKey)
                             onActiveItemIndexChange(index)
                         }

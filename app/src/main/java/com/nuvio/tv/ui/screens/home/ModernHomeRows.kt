@@ -147,6 +147,7 @@ import com.nuvio.tv.ui.util.asStable
 import com.nuvio.tv.ui.util.contentTextDirection
 import com.nuvio.tv.ui.util.rememberLongPressKeyTracker
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 
 private const val MODERN_HORIZONTAL_FOCUS_DEBOUNCE_MS = 140L
@@ -312,6 +313,8 @@ private fun ModernCatalogRowItem(
             return@LaunchedEffect
         }
 
+        com.nuvio.tv.CanvasMotion.awaitIdle()
+        if (!isCardFocused || focusEventId != targetEventId) return@LaunchedEffect
         // Heavy "settled" work (trailers, enrichment) remains debounced.
         item.metaPreview?.let { latestOnItemFocus(it) }
         latestOnPreloadAdjacentItem()
@@ -669,6 +672,59 @@ internal fun ModernRowSection(
         val context = LocalContext.current
         val imageLoader = context.imageLoader
 
+        val cwWidthPx = with(density) {
+            continueWatchingArtworkWidth(
+                continueWatchingCardStyle, continueWatchingCardWidth, continueWatchingCardHeight
+            ).roundToPx()
+        }
+        val cwHeightPx = with(density) { continueWatchingCardHeight.roundToPx() }
+        fun imageUrlAndKey(item: ModernCarouselItem): Pair<String, MemoryCache.Key>? {
+            return when (val payload = item.payload) {
+                is ModernPayload.Catalog -> {
+                    val url = item.imageUrl ?: return null
+                    val metrics = item.catalogCardMetrics(
+                        useLandscapePosters = useLandscapePosters,
+                        portraitCardWidth = portraitCatalogCardWidth,
+                        portraitCardHeight = portraitCatalogCardHeight,
+                        landscapeCardWidth = landscapeCatalogCardWidth,
+                        landscapeCardHeight = landscapeCatalogCardHeight
+                    )
+                    val widthPx = with(density) { metrics.width.roundToPx() }
+                    val heightPx = with(density) { metrics.height.roundToPx() }
+                    val landscapeCustomPoster = useLandscapePosters && !alwaysShowLandscapeClearlogo &&
+                        !item.metaPreview?.landscapePoster.isNullOrBlank()
+                    url to cardImageMemoryCacheKey(url, widthPx, heightPx, item.cardImageFallbackUrl(landscapeCustomPoster))
+                }
+                is ModernPayload.CollectionFolder -> {
+                    val url = item.imageUrl ?: return null
+                    val metrics = item.catalogCardMetrics(
+                        useLandscapePosters = useLandscapePosters,
+                        portraitCardWidth = portraitCatalogCardWidth,
+                        portraitCardHeight = portraitCatalogCardHeight,
+                        landscapeCardWidth = landscapeCatalogCardWidth,
+                        landscapeCardHeight = landscapeCatalogCardHeight
+                    )
+                    val widthPx = with(density) { metrics.width.roundToPx() }
+                    val heightPx = with(density) { metrics.height.roundToPx() }
+                    val landscapeCustomPoster = useLandscapePosters && !alwaysShowLandscapeClearlogo &&
+                        !item.metaPreview?.landscapePoster.isNullOrBlank()
+                    url to cardImageMemoryCacheKey(url, widthPx, heightPx, item.cardImageFallbackUrl(landscapeCustomPoster))
+                }
+                is ModernPayload.ContinueWatching -> {
+                    // Use the same model and cache key the card computes so the prefetch warms the entry the card actually reads.
+                    val model = continueWatchingImageModel(
+                        payload.item, continueWatchingUsesEpisodeThumbnails(continueWatchingCardStyle, useEpisodeThumbnails),
+                        continueWatchingCardStyle != ContinueWatchingCardStyle.CARD
+                    ) ?: return null
+                    val blur = continueWatchingShouldBlur(
+                        payload.item, blurUnwatchedEpisodes, continueWatchingUsesEpisodeThumbnails(continueWatchingCardStyle, useEpisodeThumbnails),
+                        continueWatchingCardStyle != ContinueWatchingCardStyle.CARD
+                    )
+                    model to MemoryCache.Key(continueWatchingImageCacheKey(model, cwWidthPx, cwHeightPx, blur))
+                }
+            }
+        }
+
         val rowItemCount = row.items.list.size
         LaunchedEffect(
             row.key,
@@ -686,58 +742,7 @@ internal fun ModernRowSection(
         ) {
             if (!isActiveRow() || isVerticalRowsScrollingState.value) return@LaunchedEffect
             delay(150) // Wait before spamming image requests to survive rapid vertical D-pad scrolls!
-            val cwWidthPx = with(density) {
-                continueWatchingArtworkWidth(
-                    continueWatchingCardStyle, continueWatchingCardWidth, continueWatchingCardHeight
-                ).roundToPx()
-            }
-            val cwHeightPx = with(density) { continueWatchingCardHeight.roundToPx() }
-            fun imageUrlAndKey(item: ModernCarouselItem): Pair<String, MemoryCache.Key>? {
-                return when (val payload = item.payload) {
-                    is ModernPayload.Catalog -> {
-                        val url = item.imageUrl ?: return null
-                        val metrics = item.catalogCardMetrics(
-                            useLandscapePosters = useLandscapePosters,
-                            portraitCardWidth = portraitCatalogCardWidth,
-                            portraitCardHeight = portraitCatalogCardHeight,
-                            landscapeCardWidth = landscapeCatalogCardWidth,
-                            landscapeCardHeight = landscapeCatalogCardHeight
-                        )
-                        val widthPx = with(density) { metrics.width.roundToPx() }
-                        val heightPx = with(density) { metrics.height.roundToPx() }
-                        val landscapeCustomPoster = useLandscapePosters && !alwaysShowLandscapeClearlogo &&
-                            !item.metaPreview?.landscapePoster.isNullOrBlank()
-                        url to cardImageMemoryCacheKey(url, widthPx, heightPx, item.cardImageFallbackUrl(landscapeCustomPoster))
-                    }
-                    is ModernPayload.CollectionFolder -> {
-                        val url = item.imageUrl ?: return null
-                        val metrics = item.catalogCardMetrics(
-                            useLandscapePosters = useLandscapePosters,
-                            portraitCardWidth = portraitCatalogCardWidth,
-                            portraitCardHeight = portraitCatalogCardHeight,
-                            landscapeCardWidth = landscapeCatalogCardWidth,
-                            landscapeCardHeight = landscapeCatalogCardHeight
-                        )
-                        val widthPx = with(density) { metrics.width.roundToPx() }
-                        val heightPx = with(density) { metrics.height.roundToPx() }
-                        val landscapeCustomPoster = useLandscapePosters && !alwaysShowLandscapeClearlogo &&
-                            !item.metaPreview?.landscapePoster.isNullOrBlank()
-                        url to cardImageMemoryCacheKey(url, widthPx, heightPx, item.cardImageFallbackUrl(landscapeCustomPoster))
-                    }
-                    is ModernPayload.ContinueWatching -> {
-                        // Use the same model and cache key the card computes so the prefetch warms the entry the card actually reads.
-                        val model = continueWatchingImageModel(
-                            payload.item, continueWatchingUsesEpisodeThumbnails(continueWatchingCardStyle, useEpisodeThumbnails),
-                            continueWatchingCardStyle != ContinueWatchingCardStyle.CARD
-                        ) ?: return null
-                        val blur = continueWatchingShouldBlur(
-                            payload.item, blurUnwatchedEpisodes, continueWatchingUsesEpisodeThumbnails(continueWatchingCardStyle, useEpisodeThumbnails),
-                            continueWatchingCardStyle != ContinueWatchingCardStyle.CARD
-                        )
-                        model to MemoryCache.Key(continueWatchingImageCacheKey(model, cwWidthPx, cwHeightPx, blur))
-                    }
-                }
-            }
+            com.nuvio.tv.CanvasMotion.awaitIdle()
             fun enqueueIfNeeded(item: ModernCarouselItem, widthPx: Int, heightPx: Int) {
                 if (widthPx <= 0 || heightPx <= 0) return
                 val (url, cacheKey) = imageUrlAndKey(item) ?: return
@@ -792,14 +797,20 @@ internal fun ModernRowSection(
                 }
             }
 
+            var previousFirst = rowListState.firstVisibleItemIndex
             snapshotFlow {
-                rowListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                rowListState.firstVisibleItemIndex to (rowListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0)
             }
                 .distinctUntilChanged()
-                .collect { lastVisibleIndex ->
+                .collectLatest { (firstVisible, lastVisibleIndex) ->
+                    val backwards = firstVisible < previousFirst
+                    previousFirst = firstVisible
+                    val distance = if (com.nuvio.tv.CanvasMotion.rapid.value) 1 else POSTER_PREFETCH_DISTANCE
+                    val range = if (backwards) firstVisible-1 downTo maxOf(0,firstVisible-distance)
+                        else (lastVisibleIndex+1)..(lastVisibleIndex+distance)
                     val currentItems = currentRowState.value.items.list
                     withContext(Dispatchers.IO) {
-                        for (i in (lastVisibleIndex + 1)..(lastVisibleIndex + POSTER_PREFETCH_DISTANCE)) {
+                        for (i in range) {
                             val item = currentItems.getOrNull(i) ?: continue
                             val (wPx, hPx) = when (item.payload) {
                                 is ModernPayload.Catalog -> {
@@ -924,9 +935,44 @@ internal fun ModernRowSection(
                 null
             }
 
+            val viewport = remember(row.key, rowItemCount) { com.nuvio.tv.CanvasViewport() }
+            androidx.compose.runtime.DisposableEffect(viewport) { onDispose { viewport.cancel() } }
+            val accessibility = context.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+            val cw = row.key == MODERN_CONTINUE_WATCHING_ROW_KEY || row.key == MODERN_UPCOMING_ROW_KEY
+            val padPx = with(density) { rowStartPadding.toPx() }
             LazyRow(
                 state = rowListState,
                 modifier = Modifier
+                    .onPreviewKeyEvent { key ->
+                        val step = when(key.nativeKeyEvent.keyCode) {
+                            AndroidKeyEvent.KEYCODE_DPAD_RIGHT -> 1
+                            AndroidKeyEvent.KEYCODE_DPAD_LEFT -> -1
+                            else -> 0
+                        }
+                        viewport.handle(key.nativeKeyEvent,step,rowFocusedIndex.value,rowItemCount,false,
+                            !isRtl && isActiveRow() && accessibility?.isTouchExplorationEnabled != true,
+                            { idx -> row.items.list.getOrNull(idx)?.let { item ->
+                                (item.payload as? ModernPayload.Catalog)?.itemId?.startsWith("__placeholder_") != true
+                            } == true }
+                        ) { target ->
+                            val actual = currentRowState.value.items.list
+                            if (isActiveRow() && actual.getOrNull(target)?.key == row.items.list.getOrNull(target)?.key &&
+                                target in actual.indices) {
+                                rowListState.requestScrollToItem(target)
+                                onRowItemFocused(row.key,target,cw)
+                            }
+                        }
+                    }
+                    .then(viewport.layer { c,w,h,index ->
+                        val pitch = (rowListState.layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: 0)
+                            .toFloat().coerceIn(w/8f,w*.44f) * 1.06f
+                        shelf(c,w,h,index,rowItemCount,padPx,pitch,
+                            { row.items.list[it].title }, { idx ->
+                                imageUrlAndKey(row.items.list[idx])?.let { (_,cacheKey) ->
+                                    (imageLoader.memoryCache?.get(cacheKey)?.image as? coil3.BitmapImage)?.bitmap
+                                }
+                            })
+                    })
                     .recompositionHighlighter()
                     .focusRequester(rowFocusRequester)
                     .focusRestorer {

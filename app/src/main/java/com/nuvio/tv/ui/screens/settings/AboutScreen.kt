@@ -141,6 +141,13 @@ fun AboutSettingsContent(
 
                             Spacer(modifier = Modifier.height(NuvioTheme.spacing.xxs))
 
+                            val host = androidx.activity.compose.LocalActivity.current
+                            if (host != null) SettingsActionRow(
+                                title = "Canvas V2 performance overlay",
+                                subtitle = "Rendered FPS, average frame time, slow frames, heap and artwork cache",
+                                value = if (com.nuvio.tv.CanvasMotion.showMeter.value) "On" else "Off",
+                                onClick = { com.nuvio.tv.CanvasMotion.toggle(host) }
+                            )
                             if (AppFeaturePolicy.inAppUpdatesEnabled) {
                                 UpdateChannelSettings(initialFocusRequester, modifier = firstRowModifier)
                             }

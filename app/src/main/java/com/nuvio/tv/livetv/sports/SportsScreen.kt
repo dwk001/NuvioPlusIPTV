@@ -602,13 +602,25 @@ fun SportsScreen(
     com.nuvio.tv.livetv.ui.FrameMeter("Sports")
     // A finished game's replays are looked for as soon as its card is highlighted.
     DisposableEffect(viewModel) {
-        val warm: (SportsEvent) -> Unit = { hubFocus.value = it.id; viewModel.repo.warmGame(it) }
+        var pendingWarm: kotlinx.coroutines.Job? = null
+        val warm: (SportsEvent) -> Unit = { game ->
+            pendingWarm?.cancel()
+            pendingWarm = scope.launch {
+                delay(145)
+                com.nuvio.tv.CanvasMotion.awaitIdle()
+                if (focusedGameId == game.id) {
+                    hubFocus.value = game.id
+                    viewModel.repo.warmGame(game)
+                }
+            }
+        }
         val focus: (Any, SportsEvent, Boolean) -> Unit = { owner, event, focused ->
             focusedGameId = gameCardFocus.update(owner, event.id, focused)
         }
         GameFocus.onGame = warm
         GameFocus.onFocusChanged = focus
         onDispose {
+            pendingWarm?.cancel()
             if (GameFocus.onGame === warm) GameFocus.onGame = null
             if (GameFocus.onFocusChanged === focus) GameFocus.onFocusChanged = null
         }

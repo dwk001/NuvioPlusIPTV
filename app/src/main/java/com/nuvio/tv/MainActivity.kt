@@ -1716,6 +1716,11 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        CanvasMotion.observe(event)
+        if (event.keyCode == KeyEvent.KEYCODE_F8) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) CanvasMotion.toggle(this)
+            return true
+        }
         // Live TV fork: remember when the remote was last used (the home screen's Live TV row
         // only claims the first highlight while nobody has pressed anything yet).
         if (event.action == KeyEvent.ACTION_DOWN) com.nuvio.tv.livetv.home.LiveTvHomeFocus.lastKeyAt = android.os.SystemClock.uptimeMillis()
@@ -1765,6 +1770,7 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
     }
 
     override fun onDestroy() {
+        CanvasMotion.detach()
         remoteInputRouter.close()
         super.onDestroy()
         PluginRuntimeHooks.onActivityDestroy()

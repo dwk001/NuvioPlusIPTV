@@ -529,7 +529,26 @@ internal fun GameCard(
                 onLongClick = onLongClick
             )
     ) {
-        Row(Modifier.fillMaxSize()) {
+        if (com.nuvio.tv.CanvasMotion.rapid.value && sides.size == 2 &&
+            androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Ltr) {
+            val labels = sides.map { it.rankedName() }
+            val paint = remember { android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG) }
+            androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+                val surface = drawContext.canvas.nativeCanvas
+                val pad = 12.dp.toPx()
+                val right = size.width - pad
+                paint.color = android.graphics.Color.WHITE
+                paint.textSize = minOf(15.sp.toPx(),size.height*.28f)
+                for (i in 0..1) {
+                    val y = size.height*(.25f+i*.5f) - (paint.ascent()+paint.descent())/2
+                    val score = if (!hideScores && ev.hasScore) sides[i].score.orEmpty() else ""
+                    val x = right - paint.measureText(score)
+                    val line = android.text.TextUtils.ellipsize(labels[i],paint,(x-3*pad).coerceAtLeast(0f),android.text.TextUtils.TruncateAt.END)
+                    surface.drawText(line,0,line.length,pad,y,paint)
+                    surface.drawText(score,x,y,paint)
+                }
+            }
+        } else Row(Modifier.fillMaxSize()) {
             Box(
                 Modifier.width(48.dp).fillMaxHeight().background(Color.White.copy(alpha = 0.03f))
                     .drawBehind { drawRect(SportsLook.Divider, topLeft = Offset(size.width - 1.dp.toPx(), 0f), size = Size(1.dp.toPx(), size.height)) },

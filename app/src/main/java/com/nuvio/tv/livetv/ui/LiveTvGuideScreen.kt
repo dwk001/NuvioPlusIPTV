@@ -1620,7 +1620,12 @@ private fun LiveTvGuideScreenBody(
                         }
                     }
 
-                    // ---------------------------------------------------------------- grid
+                    // One native viewport during directional holds. Keep the real grid
+                    // mounted underneath for player, guide actions and accessibility.
+                    val fastGrid = remember(channels, windowStart) { com.nuvio.tv.CanvasViewport() }
+                    androidx.compose.runtime.DisposableEffect(fastGrid) { onDispose { fastGrid.cancel() } }
+                    val skipFastGrid = remoteContext.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isTouchExplorationEnabled == true ||
+                        androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -1634,6 +1639,17 @@ private fun LiveTvGuideScreenBody(
                                 if (gridFocused) groupsOpen = false
                             }
                             .onPreviewKeyEvent { event ->
+                                val step = when(event.key) {
+                                    Key.DirectionDown -> 1
+                                    Key.DirectionUp -> -1
+                                    else -> 0
+                                }
+                                if (fastGrid.handle(event.nativeKeyEvent, step, row, channels.size, false,
+                                    gridFocused && !skipFastGrid && !visibilityMode && !favoritesMode &&
+                                        !copyPickMode && !reorderActive && !nameFocus && epgPickerFor == null &&
+                                        logoPickerFor == null && !upTopPending && (row != 0 || step >= 0),
+                                    { true }) { target -> row = target; ensureRowVisible(target) }
+                                ) return@onPreviewKeyEvent true
                                 val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
                                 if (reorderActive) {
                                     // A channel picked up: Up/Down moves it, OK puts it down (still
@@ -1947,7 +1963,14 @@ private fun LiveTvGuideScreenBody(
                                 }
                                 LazyColumn(
                                     state = listState,
-                                    modifier = Modifier.fillMaxSize().onSizeChanged {
+                                    modifier = Modifier.fillMaxSize().then(fastGrid.layer { c,w,h,index ->
+                                        guide(c,w,h,index,channels.size,with(gridDensity){ rowHeight.toPx() },
+                                            with(gridDensity){ channelColWidth.toPx() },windowStart,guideWindowMs(settings),
+                                            focusTime,{ guideChannelName(channels[it]) }, { i ->
+                                                val key = channels[i].key
+                                                (displayPrograms[key] ?: programs[key]).orEmpty()
+                                            })
+                                    }).onSizeChanged {
                                         if (it.width != gridWidthPx) gridWidthPx = it.width
                                         if (it.height != gridHeightPx) gridHeightPx = it.height
                                     },

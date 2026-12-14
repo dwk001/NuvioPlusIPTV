@@ -1,0 +1,170 @@
+package com.nuvio.tv
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
+import android.text.TextPaint
+import android.text.TextUtils
+import android.view.KeyEvent
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.nativeCanvas
+import com.nuvio.tv.livetv.model.EpgProgram
+
+internal fun advanceCursor(index:Int, step:Int, count:Int, wrap:Boolean):Int {
+    if (count <= 0) return -1
+    val next = index + step
+    return if (wrap) (next + count) % count else next.coerceIn(0,count-1)
+}
+
+// Intercept holds only. The original focus tree owns taps, actions and accessibility.
+// Only the draw phase reads position. Commit once on release or missing key-up.
+internal class CanvasViewport {
+    private val position = mutableIntStateOf(-1)
+    private val handler = Handler(Looper.getMainLooper())
+    private var land: ((Int)->Unit)? = null
+    private val timeout = Runnable { finish() }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val text = TextPaint(Paint.ANTI_ALIAS_FLAG)
+    private val bounds = RectF()
+    private val source = Rect()
+    private val mint = 0xff64ebd7.toInt()
+    private val ink = 0xff0b1421.toInt()
+    private val white = 0xfff5f8ff.toInt()
+
+    fun cancel() {
+        handler.removeCallbacks(timeout)
+        land=null
+        position.intValue = -1
+    }
+    private fun finish() {
+        val index=position.intValue
+        val action=land
+        cancel()
+        if(index>=0) action?.invoke(index)
+    }
+    fun handle(event:KeyEvent, step:Int, start:Int, count:Int, wrap:Boolean,
+               enabled:Boolean, accept:(Int)->Boolean, commit:(Int)->Unit):Boolean {
+        val current=position.intValue
+        if (!enabled || count==0) { if(current>=0) cancel(); return false }
+        if (step==0 || event.action==KeyEvent.ACTION_UP || event.repeatCount==0) {
+            if(current<0) return false
+            finish()
+            // A simultaneous select must never open the previous item.
+            return step!=0 && event.action==KeyEvent.ACTION_UP ||
+                event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER
+        }
+        if(event.action!=KeyEvent.ACTION_DOWN) return false
+        val target=advanceCursor(if(current<0) start else current,step,count,wrap)
+        if(!accept(target)) { if(current>=0) finish(); return current>=0 }
+        land=commit
+        position.intValue=target
+        handler.removeCallbacks(timeout)
+        handler.postDelayed(timeout,260)
+        return true
+    }
+
+    fun layer(block:CanvasViewport.(Canvas,Float,Float,Int)->Unit):Modifier = Modifier.drawWithContent {
+        val index=position.intValue
+        if(index<0) drawContent() else {
+            val canvas=drawContext.canvas.nativeCanvas
+            val saved=canvas.save()
+            try {
+                canvas.clipRect(0f,0f,size.width,size.height)
+                canvas.drawColor(ink)
+                block(canvas,size.width,size.height,index)
+            } finally { canvas.restoreToCount(saved) }
+        }
+    }
+
+    private fun label(c:Canvas,s:String,x:Float,mid:Float,w:Float,px:Float,color:Int) {
+        if(w<px || s.isBlank()) return
+        text.textSize=px
+        text.color=color
+        val short=TextUtils.ellipsize(s,text,w,TextUtils.TruncateAt.END)
+        c.drawText(short,0,short.length,x,mid-(text.ascent()+text.descent())/2,text)
+    }
+
+    fun shelf(c:Canvas,w:Float,h:Float,selected:Int,count:Int,pad:Float,pitch:Float,
+              title:(Int)->String, image:(Int)->Bitmap?) {
+        val first=(selected-1).coerceAtLeast(0)
+        var x=pad
+        var i=first
+        while(x<w && i<count) {
+            val active=i==selected
+            val width=pitch*.94f
+            bounds.set(x,h*.045f,x+width,h*.95f)
+            paint.color=0xff233448.toInt()
+            c.drawRoundRect(bounds,8f,8f,paint)
+            val b=image(i)
+            if(b!=null && !b.isRecycled) {
+                val scale=maxOf(bounds.width()/b.width,bounds.height()/b.height)
+                val dx=((b.width-bounds.width()/scale)/2).toInt()
+                val dy=((b.height-bounds.height()/scale)/2).toInt()
+                source.set(dx,dy,b.width-dx,b.height-dy)
+                c.drawBitmap(b,source,bounds,paint)
+            }
+            paint.color=if(active) mint else 0xe5091422.toInt()
+            val bar=minOf(width*.24f,h*.32f)
+            c.drawRect(x,bounds.bottom-bar,x+width,bounds.bottom,paint)
+            label(c,title(i),x+width*.05f,bounds.bottom-bar/2,width*.9f,bar*.45f,if(active) ink else white)
+            if(active) {
+                paint.style=Paint.Style.STROKE
+                paint.strokeWidth=4f
+                c.drawRoundRect(bounds,8f,8f,paint)
+                paint.style=Paint.Style.FILL
+            }
+            x+=pitch
+            i++
+        }
+    }
+
+    fun rail(c:Canvas,w:Float,h:Float,selected:Int,count:Int,title:(Int)->String,detail:(Int)->String) {
+        val pitch = h/5f
+        val first=(selected-2).coerceIn(0,maxOf(0,count-5))
+        for(i in first until minOf(first+5,count)) {
+            val active=i==selected
+            val y=(i-first)*pitch
+            paint.color=if(active) mint else 0xff1d3046.toInt()
+            c.drawRoundRect(w*.05f,y+3,w*.95f,y+pitch-3,9f,9f,paint)
+            val color=if(active) ink else white
+            label(c,title(i),w*.07f,y+pitch/2,w*.35f,minOf(pitch*.39f,w*.024f),color)
+            label(c,detail(i),w*.46f,y+pitch/2,w*.46f,minOf(pitch*.32f,w*.019f),color)
+        }
+    }
+
+    fun guide(c:Canvas,w:Float,h:Float,selected:Int,count:Int,pitch:Float,col:Float,
+              start:Long,duration:Long,focus:Long,name:(Int)->String,shows:(Int)->List<EpgProgram>) {
+        if(pitch<=0 || duration<=0 || col>=w) return
+        val rows=(h/pitch).toInt().coerceAtLeast(1)
+        val first=(selected-rows/2).coerceIn(0,maxOf(0,count-rows))
+        val scale=(w-col)/duration
+        for(i in first until minOf(count,first+rows)) {
+            val y=(i-first)*pitch
+            val active=i==selected
+            paint.color=if(active) mint else 0xff253346.toInt()
+            c.drawRect(0f,y,col-3,y+pitch-4,paint)
+            label(c,name(i),10f,y+pitch*.47f,col-20,pitch*.34f,if(active) ink else white)
+            val events=shows(i)
+            var drawn=false
+            for(p in events) {
+                if(p.startMs>=start+duration) break
+                if(p.stopMs<=start) continue
+                val left=col+maxOf(0L,p.startMs-start)*scale
+                val right=col+minOf(duration,p.stopMs-start)*scale
+                if(right-left<4) continue
+                val hit=active && focus>=p.startMs && focus<p.stopMs
+                paint.color=if(hit) mint else if(active) 0xff31605f.toInt() else 0xff182a3c.toInt()
+                c.drawRect(left,y,right-3,y+pitch-4,paint)
+                label(c,p.title,left+8,y+pitch*.47f,right-left-18,pitch*.33f,if(hit) ink else white)
+                drawn=true
+            }
+            if(!drawn) label(c,name(i),col+10,y+pitch*.47f,w-col-20,pitch*.31f,white)
+        }
+    }
+}
