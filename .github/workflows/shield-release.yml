@@ -48,11 +48,18 @@ jobs:
           git push --force-with-lease="refs/heads/shield-staging:$prior" origin HEAD:refs/heads/shield-staging
           echo "Shield base $base, candidate $sha, upstream $(git rev-parse FETCH_HEAD)" >> "$GITHUB_STEP_SUMMARY"
           # Workflow edits only stage. The schedule retries unpublished commits.
-          if [[ "$GITHUB_EVENT_NAME" == push ]] || { [[ "$GITHUB_EVENT_NAME" == schedule ]] && git tag --points-at HEAD | grep -Eq '^v1\.0\.[0-9]+$'; }; then
-            echo "build=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "build=true" >> "$GITHUB_OUTPUT"
+          build=true
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            build=false
+          elif [[ "$GITHUB_EVENT_NAME" == schedule && "$sha" == "$base" ]]; then
+            # A test-only commit on Shield needs no new APK. Retry any unreleased app changes.
+            tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+            if [[ "$tag" =~ ^v1\.0\.[0-9]+$ ]] && git merge-base --is-ancestor "refs/tags/$tag" HEAD &&
+               git diff --quiet "refs/tags/$tag" HEAD -- . ':(exclude)app/src/test/**'; then
+              build=false
+            fi
           fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
 
   build:
     needs: sync
