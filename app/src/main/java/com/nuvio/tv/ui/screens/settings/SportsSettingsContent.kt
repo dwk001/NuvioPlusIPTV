@@ -222,6 +222,12 @@ fun SportsSettingsContent(
                         { update { it.copy(videoWindow = !it.videoWindow) } }
                     )
                     SettingsToggleRow(
+                        "Logos on Game Cards",
+                        "Team and league logos on the My Sports cards. Off: short team names",
+                        s.cardLogos,
+                        { update { it.copy(cardLogos = !it.cardLogos) } }
+                    )
+                    SettingsToggleRow(
                         "Only Games on My Channels",
                         "Leaves out games none of your channels show. Games of teams you follow always show",
                         s.onlyOnMyChannels,

@@ -49,6 +49,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -286,7 +287,7 @@ internal fun MyTeamsRows(
                         } else if (tvRows) {
                             val id = "strip|${row.key}"
                             TvGameStrip(row, requesterFor(id), lastFocus?.takeIf { it.startsWith("$id|") }?.removePrefix("$id|"),
-                                follows, matches, now, use24h, settings.hideScores, playingId,
+                                follows, matches, now, use24h, settings.hideScores, settings.cardLogos, playingId,
                                 { onFocusKey("$id|${it.id}") }, { previewId.value = it.id }, onOpen, onQuickWatch)
                         } else {
                             val state = rowState(row.key, row.startIndex)
@@ -461,7 +462,11 @@ private fun MyTeamsTop(
             }
         } else if (hero != null && shownEv != null) {
             val previewing = preview != null
+            val plays = if (tvRows && viewModel != null) rememberScoringPlays(shownEv, settings.hideScores, viewModel) else emptyList()
             HeroCard(
+                wide = tvRows,
+                latestPlay = plays.lastOrNull()?.let { p -> listOfNotNull(p.clock, p.teamAbbr, p.text).filter { it.isNotBlank() }.joinToString(" · ") },
+                moreChannels = (matches[shownEv.id].orEmpty().size - 1).coerceAtLeast(0),
                 ev = shownEv,
                 index = if (previewing) 0 else heroAt,
                 count = if (previewing) 1 else heroes.size,
@@ -472,7 +477,7 @@ private fun MyTeamsTop(
                 channel = matches[shownEv.id]?.firstOrNull()?.channel?.name ?: shownEv.broadcasts.firstOrNull(),
                 playing = shownEv.id == playingId,
                 reminded = follows.reminders.any { it.eventId == shownEv.id },
-                modifier = Modifier.weight(1.25f).fillMaxHeight().focusRequester(heroReq)
+                modifier = Modifier.weight(if (tvRows) 2.1f else 1.25f).fillMaxHeight().focusRequester(heroReq)
                     .onFocusChanged { onHeroFocus(it.isFocused) },
                 // Round and round: past the last game back to the first (and left from the first to the last).
                 onStep = { d -> heroIndex.intValue = Math.floorMod(heroAt + d, heroes.size) },
@@ -700,6 +705,10 @@ private fun OutlineBadge(text: String, color: Color) {
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HeroCard(
+    /** TV: one line across (crests and score, then the game's details), with the teams' colours blended. */
+    wide: Boolean,
+    latestPlay: String?,
+    moreChannels: Int,
     ev: SportsEvent,
     index: Int,
     count: Int,
@@ -736,8 +745,9 @@ private fun HeroCard(
         listOfNotNull(league?.name, round, whenLabel(ev, now, use24h, hideScores), place, channel).joinToString("  ·  ")
     }
     // The card's colours: each team on its half, or the event's own.
-    val first = if (sides.size == 2) bandColor(teamColor(sides[0].team)) else look?.let { bandColor(it.color) }
-    val second = if (sides.size == 2) bandColor(teamColor(sides[1].team)) else null
+    val tone: (Color) -> Color = if (wide) ::cardColor else ::bandColor
+    val first = if (sides.size == 2) tone(teamColor(sides[0].team)) else look?.let { tone(it.color) }
+    val second = if (sides.size == 2) tone(teamColor(sides[1].team)) else null
     Box(
         modifier
             .sportsFrame(focused, false, accent, radius = 16.dp)
@@ -756,9 +766,49 @@ private fun HeroCard(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
-            .heroBackground(first, second)
+            .then(if (wide) Modifier.blendBackground(first, second) else Modifier.heroBackground(first, second))
     ) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        if (wide && sides.size == 2) {
+            Row(
+                Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TeamLogo(sides[0].team, 52.dp)
+                Spacer(Modifier.width(10.dp))
+                if (ev.hasScore && !hideScores) ScoreLabel(ev.id, "${sides[0].score} – ${sides[1].score}", dim = false, size = 28.sp)
+                else LiveText(if (sport.homeFirst) "VS" else "AT", color = Color.White, size = 16.sp, weight = FontWeight.Black)
+                Spacer(Modifier.width(10.dp))
+                TeamLogo(sides[1].team, 52.dp)
+                Spacer(Modifier.width(18.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        SportsBadge(
+                            if (ev.state == GameState.LIVE) "LIVE · " + cornerStatus(ev, use24h, hideScores) else whenLabel(ev, now, use24h, hideScores),
+                            if (ev.state == GameState.LIVE) SportsLook.Live else Color.Black.copy(alpha = 0.45f), Color.White
+                        )
+                        league?.let {
+                            Spacer(Modifier.width(6.dp))
+                            SportsBadge(it.name, Color.Black.copy(alpha = 0.45f), Color.White)
+                        }
+                        if (reminded) LiveText("  🔔", size = 11.sp)
+                        if (playing) LiveText("  ▶ PLAYING", color = Color.White, size = 10.sp, weight = FontWeight.Black)
+                    }
+                    OneLine(gameName(ev), Color.White, 18.sp, FontWeight.Black)
+                    latestPlay?.takeIf { it.isNotBlank() }?.let { OneLine(it, Color.White.copy(alpha = 0.85f), 11.sp) }
+                    channel?.let {
+                        OneLine("On $it" + if (moreChannels > 0) "  ·  +$moreChannels more" else "", Color.White.copy(alpha = 0.85f), 11.sp)
+                    }
+                }
+            }
+            if (count > 1) Row(Modifier.align(Alignment.BottomEnd).padding(10.dp)) {
+                repeat(count) { i ->
+                    Box(
+                        Modifier.padding(horizontal = 2.dp).size(if (i == index) 7.dp else 5.dp).clip(RoundedCornerShape(4.dp))
+                            .background(if (i == index) Color.White else Color.White.copy(alpha = 0.35f))
+                    )
+                }
+            }
+        } else Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LiveText(
                     label,
@@ -812,6 +862,17 @@ private fun HeroCard(
                 }
             }
         }
+    }
+}
+
+/** Both teams' colours blended across the card, shaded enough for white text over them. */
+private fun Modifier.blendBackground(first: Color?, second: Color?): Modifier = drawWithCache {
+    val a = first ?: SportsLook.Card
+    val b = second ?: lerp(a, SportsLook.Ink, 0.45f)
+    val blend = Brush.horizontalGradient(0f to a, 0.2f to a, 0.8f to b, 1f to b)
+    onDrawBehind {
+        drawRect(blend)
+        drawRect(Color.Black.copy(alpha = 0.18f))
     }
 }
 

@@ -128,6 +128,9 @@ internal object SportsSpace {
     val Bottom = 30.dp
 }
 
+/** A team colour as a game card shows it: close to the team's own, with only very light ones toned down. */
+internal fun cardColor(c: Color): Color = if (c.luminance() > 0.5f) lerp(c, SportsLook.Ink, 0.35f) else c
+
 /** A team colour made dark enough for white text on top of it. */
 internal fun bandColor(c: Color): Color = lerp(c, SportsLook.Ink, if (c.luminance() > 0.5f) 0.5f else if (c.luminance() > 0.25f) 0.25f else 0.08f)
 

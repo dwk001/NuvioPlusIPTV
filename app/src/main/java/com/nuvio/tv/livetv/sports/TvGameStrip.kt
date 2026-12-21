@@ -89,7 +89,7 @@ private fun shapeLabel(
 @Composable
 internal fun TvGameStrip(row: SportsRow, requester: FocusRequester, restored: String?,
     follows: SportsFollows, matches: Map<String, List<ChannelMatch>>, now: Long,
-    use24h: Boolean, hide: Boolean, playing: String?, save: (SportsEvent) -> Unit,
+    use24h: Boolean, hide: Boolean, logos: Boolean, playing: String?, save: (SportsEvent) -> Unit,
     preview: (SportsEvent) -> Unit, open: (SportsEvent) -> Unit, quick: (SportsEvent) -> Unit) {
     val events = row.events
     if (events.isEmpty()) return
@@ -113,7 +113,7 @@ internal fun TvGameStrip(row: SportsRow, requester: FocusRequester, restored: St
     val strokeW = px(2f)
     val startX = px(6f)
     val startY = px(3f)
-    val crest = px(40f)
+    val crest = px(44f)
     val crestY = artH * 0.6f
     val pitch = cardW + cardGap
 
@@ -128,7 +128,7 @@ internal fun TvGameStrip(row: SportsRow, requester: FocusRequester, restored: St
     val box = remember { RectF() }
     // Shaped once per game and kept while moving; anything a card shows changing (the minute, a score,
     // a found channel) starts a new cache, so drawing only ever looks a card up.
-    val tileCache = remember(row.key, events, follows, matches, now, use24h, hide, playing, recordings, densityValue) {
+    val tileCache = remember(row.key, events, follows, matches, now, use24h, hide, logos, playing, recordings, densityValue) {
         LruCache<String, ShapedTile>(32)
     }
 
@@ -140,13 +140,13 @@ internal fun TvGameStrip(row: SportsRow, requester: FocusRequester, restored: St
         val two = sides.size == 2
         // Tennis players have no crests, so their names are written on the card instead.
         val crests = two && sport != Sport.TENNIS
-        val leagueColor = bandColor(Color(league?.color ?: 0xff263b54L)).toArgb()
+        val leagueColor = cardColor(Color(league?.color ?: 0xff263b54L)).toArgb()
         val teams = if (two) sides.map { s ->
             TileSide(
                 (if (follows.followsTeam(ev.leagueId, s.team.id)) "★ " else "") + s.rankedName(),
                 s.team.abbr.ifBlank { s.team.name.take(3) }.uppercase().take(4),
                 s.team.logo,
-                bandColor(teamColor(s.team)).toArgb()
+                cardColor(teamColor(s.team)).toArgb()
             )
         } else emptyList()
         val recording = ev.state != GameState.POST && ev.hasTime && SportsRecordings.forEvent(ev, recordings) != null
@@ -180,16 +180,16 @@ internal fun TvGameStrip(row: SportsRow, requester: FocusRequester, restored: St
         val first = teams.getOrNull(0)?.color ?: leagueColor
         val second = teams.getOrNull(1)?.color ?: lerp(Color(leagueColor), SportsLook.Ink, 0.45f).toArgb()
         val fill = LinearGradient(0f, 0f, cardW, artH * 0.35f,
-            intArrayOf(first, first, second, second), floatArrayOf(0f, 0.33f, 0.67f, 1f), Shader.TileMode.CLAMP)
+            intArrayOf(first, first, second, second), floatArrayOf(0f, 0.22f, 0.78f, 1f), Shader.TileMode.CLAMP)
 
         val pill = shapeLabel(paint, pillText, px(11f), px(13f), px(9f), cardW * 0.62f, COLOR_WHITE)?.let {
             ShapedPill(it, RectF(px(5f), px(5f), it.x + it.width + px(6f), px(21f)), pillColor)
         }
-        val leagueLabel = shapeLabel(paint, league?.short.orEmpty(), 0f, px(13f), px(9f), cardW * 0.28f, COLOR_WHITE)
-            ?.let { ShapedLabel(it.text, cardW - px(8f) - it.width, it.y, it.sizePx, it.color, it.width) }
+        // The competition sits top centre, clear of the pill on the left.
+        val leagueLabel = shapeLabel(paint, league?.short.orEmpty(), cardW * 0.64f, px(13f), px(9f), cardW * 0.28f, COLOR_WHITE, true)
         val shapedCrests = if (crests) Array(2) { i ->
-            val cx = cardW * if (i == 0) 0.19f else 0.81f
-            ShapedCrest(teams[i].logo, cx, shapeLabel(paint, teams[i].abbr, cx, crestY, px(11f), crest, COLOR_WHITE, true))
+            val cx = cardW * if (i == 0) 0.2f else 0.8f
+            ShapedCrest(teams[i].logo.takeIf { logos }, cx, shapeLabel(paint, teams[i].abbr, cx, crestY, px(if (logos) 11f else 16f), crest, COLOR_WHITE, true))
         } else emptyArray()
         val lines = if (crests) listOfNotNull(score.ifEmpty { null }) else inside.split('\n').filter { it.isNotEmpty() }
         val insideLabels = lines.mapIndexedNotNull { i, line ->
@@ -225,7 +225,7 @@ internal fun TvGameStrip(row: SportsRow, requester: FocusRequester, restored: St
             crests = shapedCrests,
             pill = pill,
             league = leagueLabel,
-            leagueLogo = leagueLogo,
+            leagueLogo = leagueLogo.takeIf { logos },
             inside = insideLabels,
             scorePlate = scorePlate,
             title = shapeLabel(paint, title, cardW / 2f, artH + px(12f), px(12f), cardW, COLOR_WHITE, true),
@@ -238,7 +238,8 @@ internal fun TvGameStrip(row: SportsRow, requester: FocusRequester, restored: St
     }
 
     // Pictures for the games on screen and the few either side, fetched before they're drawn.
-    LaunchedEffect(cursor, events) {
+    LaunchedEffect(cursor, events, logos) {
+        if (!logos) return@LaunchedEffect
         snapshotFlow { cursor.index }.collectLatest { at ->
             val near = events.subList((at - 2).coerceIn(0, events.size), (at + 8).coerceIn(0, events.size))
             SportsCrests.load(context, near.flatMap { ev ->
@@ -318,12 +319,14 @@ internal fun TvGameStrip(row: SportsRow, requester: FocusRequester, restored: St
             c.drawRoundRect(0f, 0f, cardW, artH, cornerRadius, cornerRadius, fillPaint)
             for (team in tile.crests) {
                 // A faint spot behind each crest keeps one that matches its team's colour visible.
-                paint.color = COLOR_SPOT
-                c.drawCircle(team.cx, crestY, crest * 0.55f, paint)
+                if (logos) {
+                    paint.color = COLOR_SPOT
+                    c.drawCircle(team.cx, crestY, crest * 0.55f, paint)
+                }
                 if (!picture(team.url, team.cx, crestY, crest)) team.fallback?.let(::text)
             }
             tile.pill?.let { rounded(it.box, it.color, it.box.height() / 2f); text(it.label) }
-            if (!picture(tile.leagueLogo, cardW - px(16f), px(13f), px(18f))) tile.league?.let(::text)
+            if (!picture(tile.leagueLogo, cardW * 0.64f, px(13f), px(18f))) tile.league?.let(::text)
             tile.scorePlate?.let { rounded(it, COLOR_SHADE, px(6f)) }
             tile.inside.forEach(::text)
             tile.title?.let(::text)
