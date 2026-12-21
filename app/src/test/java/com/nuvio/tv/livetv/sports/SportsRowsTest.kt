@@ -48,6 +48,23 @@ class SportsRowsTest {
     }
 
     @Test
+    fun `row name shows the last finished game before where the row opens`() {
+        fun scored(id: String, at: Long, state: GameState, away: String?, home: String?) =
+            event(id, at = at, state = state, away = "DET", home = "MIN").let { e ->
+                e.copy(away = e.away!!.copy(score = away), home = e.home!!.copy(score = home))
+            }
+        val events = listOf(
+            scored("old", now - 2 * day, GameState.POST, "3", "10"),
+            scored("last", now - day, GameState.POST, "27", "24"),
+            scored("next", now + day, GameState.PRE, null, null)
+        )
+        val row = SportsRow("l:football/nfl", "NFL", SportsRow.Kind.LEAGUE, events = events, startIndex = 2)
+        assertEquals("DET 27 – 24 MIN", lastResult(row, hideScores = false))
+        assertEquals("DET – MIN", lastResult(row, hideScores = true))
+        assertNull(lastResult(SportsRow("x", "x", SportsRow.Kind.LEAGUE, events = events), hideScores = false))
+    }
+
+    @Test
     fun `empty teams remain as empty rows while empty leagues and names are omitted`() {
         val f = SportsFollows(teams = listOf(followed()), leagues = setOf("football/nfl"), words = listOf("Name"))
         val page = equivalent(emptyList(), f)

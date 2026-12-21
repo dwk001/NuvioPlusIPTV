@@ -111,6 +111,8 @@ private val ROW_TOP_INSET = 33.dp
 
 /** The top half of My Sports: the big card (or the video window) and the table beside it. */
 private val TOP_HEIGHT = 186.dp
+/** On TV the cards below are taller, so the big card gives up height to keep two rows on screen. */
+private val TV_TOP_HEIGHT = 136.dp
 private const val ROW_PREVIEW_DELAY_MS = 100L
 
 @OptIn(ExperimentalFoundationApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
@@ -252,6 +254,7 @@ internal fun MyTeamsRows(
             playingId = playingId,
             videoOn = videoOn,
             showVideo = showVideo,
+            tvRows = tvRows,
             videoSlot = videoSlot,
             viewModel = viewModel,
             heroIndex = heroIndex,
@@ -274,7 +277,7 @@ internal fun MyTeamsRows(
             ) {
                 items(page.rows, key = { it.key }) { row ->
                     Column {
-                        RowHeader(row, follows, row.team?.let { places[it.key] })
+                        RowHeader(row, follows, row.team?.let { places[it.key] }, if (tvRows) lastResult(row, settings.hideScores) else null)
                         if (row.events.isEmpty()) {
                             LiveText(
                                 "No games found for ${row.title} yet. They show here as soon as the schedule has them.",
@@ -416,6 +419,7 @@ private fun MyTeamsTop(
     playingId: String?,
     videoOn: Boolean,
     showVideo: Boolean,
+    tvRows: Boolean,
     videoSlot: @Composable (Modifier) -> Unit,
     viewModel: SportsViewModel?,
     heroIndex: androidx.compose.runtime.MutableIntState,
@@ -431,7 +435,8 @@ private fun MyTeamsTop(
     val hero = heroes.getOrNull(heroAt)
     val preview = previewId.value?.let { page.byId[it] }
     val shownEv: SportsEvent? = preview ?: hero
-    Row(Modifier.fillMaxWidth().height(TOP_HEIGHT)) {
+    // The video window keeps its size; only the big card and table get shorter.
+    Row(Modifier.fillMaxWidth().height(if (tvRows && !showVideo) TV_TOP_HEIGHT else TOP_HEIGHT)) {
         if (loading) {
             Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
                 com.nuvio.tv.livetv.ui.LoadingSpinner()
@@ -507,7 +512,7 @@ private fun MyTeamsTop(
 
 /** A row's heading: the team's badge (or the league's mark), its name, and how many games. */
 @Composable
-private fun RowHeader(row: SportsRow, follows: SportsFollows, place: String? = null) {
+private fun RowHeader(row: SportsRow, follows: SportsFollows, place: String? = null, last: String? = null) {
     Row(Modifier.fillMaxWidth().height(30.dp).padding(top = 6.dp, bottom = 2.dp, start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         when (row.kind) {
             SportsRow.Kind.UPCOMING -> Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(SportsLook.Live))
@@ -521,6 +526,15 @@ private fun RowHeader(row: SportsRow, follows: SportsFollows, place: String? = n
         LiveText(row.title, size = 15.sp, weight = FontWeight.Black)
         // Just to read (not a stop): where the team stands, from its league's table.
         place?.let { LiveText("  ·  $it", color = SportsLook.Dim, size = 12.sp, weight = FontWeight.Bold) }
+        // The game just before the one the row opens on; Left goes back to it.
+        last?.let {
+            Spacer(Modifier.width(10.dp))
+            LiveText(
+                "‹ $it",
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(SportsLook.CardRaised).padding(horizontal = 8.dp, vertical = 1.dp),
+                color = SportsLook.Dim, size = 11.sp, weight = FontWeight.Bold
+            )
+        }
         Spacer(Modifier.weight(1f))
         val ahead = remember(row.events) { row.events.count { it.state != GameState.POST } }
         LiveText(
@@ -532,6 +546,15 @@ private fun RowHeader(row: SportsRow, follows: SportsFollows, place: String? = n
             color = SportsLook.Dim, size = 11.sp, weight = FontWeight.Bold
         )
     }
+}
+
+/** "DET 27 – 24 MIN" for the last finished game left of where [row] opens (no score when scores are hidden). */
+internal fun lastResult(row: SportsRow, hideScores: Boolean): String? {
+    val ev = row.events.take(row.startIndex.coerceIn(0, row.events.size)).lastOrNull { it.state == GameState.POST && it.hasScore }
+        ?: return null
+    val sides = ev.ordered(SportsCatalog.league(ev.leagueId)?.sport ?: Sport.OTHER)
+    val (a, b) = sides.map { it.team.abbr.ifBlank { it.team.name } to it.score.orEmpty() }
+    return if (hideScores) "${a.first} – ${b.first}" else "${a.first} ${a.second} – ${b.second} ${b.first}"
 }
 
 // ------------------------------------------------------------------ cards
