@@ -40,10 +40,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -148,9 +150,9 @@ internal fun MyTeamsRows(
     onQuickWatch: (SportsEvent) -> Unit,
     onPick: () -> Unit
 ) {
-    val playingId = playingKey?.let { key ->
-        val games = remember(page) { page.heroes + page.rows.flatMap { it.events } }
-        playingEventId(key, games, matches, now)
+    val picked = playingKey?.let { SportsLaunch.pickedGame(it) }
+    val playingId = remember(playingKey, picked, page, matches, now) {
+        playingKey?.let { key -> playingEventId(key, page.heroes + page.rows.flatMap { it.events }, matches, now) }
     }
     fun playing(ev: SportsEvent) = ev.id == playingId
     fun channelOf(ev: SportsEvent) = matches[ev.id]?.firstOrNull()?.channel?.name ?: ev.broadcasts.firstOrNull()
@@ -158,16 +160,13 @@ internal fun MyTeamsRows(
         android.content.res.Configuration.UI_MODE_TYPE_MASK == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION &&
         androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Ltr &&
         androidx.compose.ui.platform.LocalContext.current.getSystemService(android.view.accessibility.AccessibilityManager::class.java)?.isTouchExplorationEnabled != true
-    val heroes = page.heroes
-    var heroIndex by remember { mutableStateOf(0) }
-    val heroAt = heroIndex.coerceIn(0, (heroes.size - 1).coerceAtLeast(0))
-    val hero = heroes.getOrNull(heroAt)
+    val hasHero = page.heroes.isNotEmpty()
+    // Read only by the top half (MyTeamsTop): moving along a row mustn't redraw the rows.
+    val heroIndex = remember { mutableIntStateOf(0) }
     val heroReq = requesterFor("hero")
     // The top half follows the card you're on: the big card shows the highlighted row game (the
     // next big game again when the highlight goes back up to it), the table beside it its league.
-    var previewId by remember { mutableStateOf<String?>(null) }
-    val preview = previewId?.let { page.byId[it] }
-    val shownEv: SportsEvent? = preview ?: hero
+    val previewId = remember { mutableStateOf<String?>(null) }
     val showVideo = videoOn && windowInUse
     // No big card while the window is in use: the highlight starts on the first row instead.
     val firstRowReq: () -> FocusRequester? = {
@@ -188,11 +187,11 @@ internal fun MyTeamsRows(
     }
     var focusedOnce by remember { mutableStateOf(false) }
     var handledJump by remember { mutableIntStateOf(0) }
-    LaunchedEffect(loading, hero != null, page.rows.isNotEmpty(), jumpToHero) {
+    LaunchedEffect(loading, hasHero, page.rows.isNotEmpty(), jumpToHero) {
         if (loading) return@LaunchedEffect
         val jump = jumpToHero != handledJump
         if (!jump && (focusedOnce || !autoFocus)) return@LaunchedEffect
-        if (!jump && hero == null && page.rows.isEmpty() && !follows.isEmpty) return@LaunchedEffect
+        if (!jump && !hasHero && page.rows.isEmpty() && !follows.isEmpty) return@LaunchedEffect
         val back = if (!jump && returning) lastFocus?.let {
             requesterFor(if (tvRows && it.startsWith("strip|")) it.substringBeforeLast('|') else it)
         } else null
@@ -241,78 +240,31 @@ internal fun MyTeamsRows(
         header()
         // 12dp under the top bar, the same as every Sports page (the bar keeps 2dp of its own).
         Spacer(Modifier.height(SportsSpace.RowGap + SportsSpace.RowPad))
-        Row(Modifier.fillMaxWidth().height(TOP_HEIGHT)) {
-            if (loading) {
-                Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    com.nuvio.tv.livetv.ui.LoadingSpinner()
-                }
-            } else if (showVideo) {
-                // Something playing: the window on the left, the highlighted game's table beside it.
-                videoSlot(Modifier.fillMaxHeight().aspectRatio(16f / 9f))
-                shownEv?.let { ev ->
-                    Spacer(Modifier.width(16.dp))
-                    Column(Modifier.weight(1f).fillMaxHeight()) {
-                        OneLine(
-                            listOfNotNull(gameName(ev), whenLabel(ev, now, use24h, settings.hideScores)).joinToString("  ·  "),
-                            Color.White, 13.sp, FontWeight.Black, Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 4.dp)
-                        )
-                        viewModel?.let { vm ->
-                            GameTablePanel(
-                                ev, matches[ev.id].orEmpty(), settings, vm, Modifier.fillMaxWidth().weight(1f),
-                                rowH = 20.dp, channelsWhenHidden = true, now = now, use24h = use24h
-                            )
-                        }
-                    }
-                }
-            } else if (hero != null && shownEv != null) {
-                val previewing = preview != null
-                HeroCard(
-                    ev = shownEv,
-                    index = if (previewing) 0 else heroAt,
-                    count = if (previewing) 1 else heroes.size,
-                    follows = follows,
-                    now = now,
-                    use24h = use24h,
-                    hideScores = settings.hideScores,
-                    channel = channelOf(shownEv),
-                    playing = playing(shownEv),
-                    reminded = follows.reminders.any { it.eventId == shownEv.id },
-                    modifier = Modifier.weight(1.25f).fillMaxHeight().focusRequester(heroReq)
-                        .onFocusChanged { heroFocused = it.isFocused; if (it.isFocused) { previewId = null; onFocusKey("hero") } },
-                    // Round and round: past the last game back to the first (and left from the first to the last).
-                    onStep = { d -> heroIndex = Math.floorMod(heroAt + d, heroes.size) },
-                    onClick = { onOpen(hero) },
-                    onLongClick = { onQuickWatch(hero) }
-                )
-                viewModel?.let { vm ->
-                    Spacer(Modifier.width(16.dp))
-                    GameTablePanel(
-                        shownEv, matches[shownEv.id].orEmpty(), settings, vm, Modifier.weight(1f).fillMaxHeight(),
-                        rowH = 20.dp, channelsWhenHidden = true, now = now, use24h = use24h
-                    )
-                }
-            } else {
-                Column(
-                    Modifier.weight(1f).fillMaxHeight().sportsFrame(false, accent = NuvioTheme.colors.Secondary).padding(18.dp),
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    LiveText(
-                        when {
-                            follows.isEmpty -> "Follow teams and leagues to see their games here."
-                            sport != null -> "Nothing coming up in ${sport.label} yet."
-                            else -> "Nothing coming up yet."
-                        },
-                        size = 18.sp, weight = FontWeight.Bold
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    SportsAction("✎  Follow Teams & Leagues", modifier = Modifier.focusRequester(heroReq), onClick = onPick)
-                }
-                if (videoOn) {
-                    Spacer(Modifier.width(16.dp))
-                    videoSlot(Modifier.fillMaxHeight().aspectRatio(16f / 9f))
-                }
-            }
-        }
+        MyTeamsTop(
+            page = page,
+            loading = loading,
+            sport = sport,
+            follows = follows,
+            settings = settings,
+            matches = matches,
+            now = now,
+            use24h = use24h,
+            playingId = playingId,
+            videoOn = videoOn,
+            showVideo = showVideo,
+            videoSlot = videoSlot,
+            viewModel = viewModel,
+            heroIndex = heroIndex,
+            previewId = previewId,
+            heroReq = heroReq,
+            onHeroFocus = { focused ->
+                heroFocused = focused
+                if (focused) { previewId.value = null; onFocusKey("hero") }
+            },
+            onOpen = onOpen,
+            onQuickWatch = onQuickWatch,
+            onPick = onPick
+        )
         Spacer(Modifier.height(6.dp))
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides verticalSpec) {
             LazyColumn(
@@ -332,7 +284,7 @@ internal fun MyTeamsRows(
                             val id = "strip|${row.key}"
                             TvGameStrip(row, requesterFor(id), lastFocus?.takeIf { it.startsWith("$id|") }?.removePrefix("$id|"),
                                 follows, matches, now, use24h, settings.hideScores, playingId,
-                                { onFocusKey("$id|${it.id}") }, { previewId = it.id }, onOpen, onQuickWatch)
+                                { onFocusKey("$id|${it.id}") }, { previewId.value = it.id }, onOpen, onQuickWatch)
                         } else {
                             val state = rowState(row.key, row.startIndex)
                             val keyAt: (Int) -> String = { i -> "${row.key}|${row.events[i].id}" }
@@ -406,7 +358,7 @@ internal fun MyTeamsRows(
                                                 playing = playing(ev),
                                                 columnState = columnState,
                                                 rowState = state,
-                                                onPreview = { previewId = ev.id },
+                                                onPreview = { previewId.value = ev.id },
                                                 modifier = Modifier
                                                     .focusRequester(requesterFor(key))
                                                     .onFocusChanged {
@@ -450,6 +402,109 @@ internal fun MyTeamsRows(
     }
 }
 
+/** The big card (or the video window) and the table beside it, following the highlighted game. */
+@Composable
+private fun MyTeamsTop(
+    page: MyTeamsPage,
+    loading: Boolean,
+    sport: Sport?,
+    follows: SportsFollows,
+    settings: SportsSettings,
+    matches: Map<String, List<ChannelMatch>>,
+    now: Long,
+    use24h: Boolean,
+    playingId: String?,
+    videoOn: Boolean,
+    showVideo: Boolean,
+    videoSlot: @Composable (Modifier) -> Unit,
+    viewModel: SportsViewModel?,
+    heroIndex: androidx.compose.runtime.MutableIntState,
+    previewId: androidx.compose.runtime.State<String?>,
+    heroReq: FocusRequester,
+    onHeroFocus: (Boolean) -> Unit,
+    onOpen: (SportsEvent) -> Unit,
+    onQuickWatch: (SportsEvent) -> Unit,
+    onPick: () -> Unit
+) {
+    val heroes = page.heroes
+    val heroAt = heroIndex.intValue.coerceIn(0, (heroes.size - 1).coerceAtLeast(0))
+    val hero = heroes.getOrNull(heroAt)
+    val preview = previewId.value?.let { page.byId[it] }
+    val shownEv: SportsEvent? = preview ?: hero
+    Row(Modifier.fillMaxWidth().height(TOP_HEIGHT)) {
+        if (loading) {
+            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                com.nuvio.tv.livetv.ui.LoadingSpinner()
+            }
+        } else if (showVideo) {
+            // Something playing: the window on the left, the highlighted game's table beside it.
+            videoSlot(Modifier.fillMaxHeight().aspectRatio(16f / 9f))
+            shownEv?.let { ev ->
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f).fillMaxHeight()) {
+                    OneLine(
+                        listOfNotNull(gameName(ev), whenLabel(ev, now, use24h, settings.hideScores)).joinToString("  ·  "),
+                        Color.White, 13.sp, FontWeight.Black, Modifier.fillMaxWidth().padding(start = 4.dp, bottom = 4.dp)
+                    )
+                    viewModel?.let { vm ->
+                        GameTablePanel(
+                            ev, matches[ev.id].orEmpty(), settings, vm, Modifier.fillMaxWidth().weight(1f),
+                            rowH = 20.dp, channelsWhenHidden = true, now = now, use24h = use24h
+                        )
+                    }
+                }
+            }
+        } else if (hero != null && shownEv != null) {
+            val previewing = preview != null
+            HeroCard(
+                ev = shownEv,
+                index = if (previewing) 0 else heroAt,
+                count = if (previewing) 1 else heroes.size,
+                follows = follows,
+                now = now,
+                use24h = use24h,
+                hideScores = settings.hideScores,
+                channel = matches[shownEv.id]?.firstOrNull()?.channel?.name ?: shownEv.broadcasts.firstOrNull(),
+                playing = shownEv.id == playingId,
+                reminded = follows.reminders.any { it.eventId == shownEv.id },
+                modifier = Modifier.weight(1.25f).fillMaxHeight().focusRequester(heroReq)
+                    .onFocusChanged { onHeroFocus(it.isFocused) },
+                // Round and round: past the last game back to the first (and left from the first to the last).
+                onStep = { d -> heroIndex.intValue = Math.floorMod(heroAt + d, heroes.size) },
+                onClick = { onOpen(hero) },
+                onLongClick = { onQuickWatch(hero) }
+            )
+            viewModel?.let { vm ->
+                Spacer(Modifier.width(16.dp))
+                GameTablePanel(
+                    shownEv, matches[shownEv.id].orEmpty(), settings, vm, Modifier.weight(1f).fillMaxHeight(),
+                    rowH = 20.dp, channelsWhenHidden = true, now = now, use24h = use24h
+                )
+            }
+        } else {
+            Column(
+                Modifier.weight(1f).fillMaxHeight().sportsFrame(false, accent = NuvioTheme.colors.Secondary).padding(18.dp),
+                verticalArrangement = Arrangement.Center
+            ) {
+                LiveText(
+                    when {
+                        follows.isEmpty -> "Follow teams and leagues to see their games here."
+                        sport != null -> "Nothing coming up in ${sport.label} yet."
+                        else -> "Nothing coming up yet."
+                    },
+                    size = 18.sp, weight = FontWeight.Bold
+                )
+                Spacer(Modifier.height(10.dp))
+                SportsAction("✎  Follow Teams & Leagues", modifier = Modifier.focusRequester(heroReq), onClick = onPick)
+            }
+            if (videoOn) {
+                Spacer(Modifier.width(16.dp))
+                videoSlot(Modifier.fillMaxHeight().aspectRatio(16f / 9f))
+            }
+        }
+    }
+}
+
 /** A row's heading: the team's badge (or the league's mark), its name, and how many games. */
 @Composable
 private fun RowHeader(row: SportsRow, follows: SportsFollows, place: String? = null) {
@@ -457,7 +512,7 @@ private fun RowHeader(row: SportsRow, follows: SportsFollows, place: String? = n
         when (row.kind) {
             SportsRow.Kind.UPCOMING -> Box(Modifier.size(10.dp).clip(RoundedCornerShape(5.dp)).background(SportsLook.Live))
             SportsRow.Kind.TEAM -> row.team?.let { t ->
-                TeamLogo(TeamInfo(t.leagueId, t.teamId, t.name, t.name, t.abbr, null, t.color, null, t.logo), 22.dp)
+                TeamLogo(remember(t) { TeamInfo(t.leagueId, t.teamId, t.name, t.name, t.abbr, null, t.color, null, t.logo) }, 22.dp)
             }
             SportsRow.Kind.LEAGUE -> LeagueMark(row.league, 20.dp)
             SportsRow.Kind.WORD -> LiveText("★", color = Color(0xFFF5C400), size = 14.sp)
@@ -641,16 +696,25 @@ private fun HeroCard(
     val accent = NuvioTheme.colors.Secondary
     val league = SportsCatalog.league(ev.leagueId)
     val sport = league?.sport ?: Sport.OTHER
-    val sides = ev.ordered(sport)
+    val sides = remember(ev, sport) { ev.ordered(sport) }
     val mine = sides.firstOrNull { follows.followsTeam(ev.leagueId, it.team.id) }
-    val look = if (sides.size != 2) eventLook(ev, league) else null
-    val label = when {
-        ev.state == GameState.LIVE -> "● LIVE NOW"
-        ev.state == GameState.POST -> "FINAL · ${dayWord(ev.startMs, now).uppercase()}"
-        mine != null -> "NEXT FOR ${mine.team.name.uppercase()} · ${dayWord(ev.startMs, now).uppercase()}"
-        else -> "COMING UP · ${dayWord(ev.startMs, now).uppercase()}"
+    val look = remember(ev, league) { if (sides.size != 2) eventLook(ev, league) else null }
+    // Dates are formatted when the game or the minute changes, not when the highlight moves.
+    val label = remember(ev, mine, now) {
+        when {
+            ev.state == GameState.LIVE -> "● LIVE NOW"
+            ev.state == GameState.POST -> "FINAL · ${dayWord(ev.startMs, now).uppercase()}"
+            mine != null -> "NEXT FOR ${mine.team.name.uppercase()} · ${dayWord(ev.startMs, now).uppercase()}"
+            else -> "COMING UP · ${dayWord(ev.startMs, now).uppercase()}"
+        }
     }
     val (round, place) = remember(ev.subtitle) { splitSubtitle(ev) }
+    val details = remember(ev, now, use24h, hideScores, channel) {
+        listOfNotNull(league?.name, round, whenLabel(ev, now, use24h, hideScores), place, channel).joinToString("  ·  ")
+    }
+    // The card's colours: each team on its half, or the event's own.
+    val first = if (sides.size == 2) bandColor(teamColor(sides[0].team)) else look?.let { bandColor(it.color) }
+    val second = if (sides.size == 2) bandColor(teamColor(sides[1].team)) else null
     Box(
         modifier
             .sportsFrame(focused, false, accent, radius = 16.dp)
@@ -669,23 +733,8 @@ private fun HeroCard(
                 onClick = onClick,
                 onLongClick = onLongClick
             )
+            .heroBackground(first, second)
     ) {
-        // ---- the colours: each team on its half, meeting in the middle
-        if (sides.size == 2) {
-            val a = bandColor(teamColor(sides[0].team))
-            val b = bandColor(teamColor(sides[1].team))
-            Row(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(1f).fillMaxHeight().background(Brush.horizontalGradient(0f to a.copy(alpha = 0.98f), 0.7f to a.copy(alpha = 0.75f), 1f to a.copy(alpha = 0.45f))))
-                Box(Modifier.width(2.dp).fillMaxHeight().background(Color.Black.copy(alpha = 0.35f)))
-                Box(Modifier.weight(1f).fillMaxHeight().background(Brush.horizontalGradient(0f to b.copy(alpha = 0.45f), 0.3f to b.copy(alpha = 0.75f), 1f to b.copy(alpha = 0.98f))))
-            }
-        } else if (look != null) {
-            val c = bandColor(look.color)
-            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to c.copy(alpha = 0.98f), 0.7f to c.copy(alpha = 0.55f), 1f to c.copy(alpha = 0.25f))))
-        }
-        // A soft dark fade at the bottom, for the details line.
-        Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(46.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)))))
-
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 LiveText(
@@ -727,10 +776,7 @@ private fun HeroCard(
             }
             Spacer(Modifier.weight(1f))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                OneLine(
-                    listOfNotNull(league?.name, round, whenLabel(ev, now, use24h, hideScores), place, channel).joinToString("  ·  "),
-                    Color.White, 12.sp, FontWeight.SemiBold, Modifier.weight(1f)
-                )
+                OneLine(details, Color.White, 12.sp, FontWeight.SemiBold, Modifier.weight(1f))
                 if (count > 1) {
                     Spacer(Modifier.width(10.dp))
                     if (focused) LiveText("◀ ▶  ", color = Color.White.copy(alpha = 0.7f), size = 10.sp, weight = FontWeight.Bold)
@@ -743,6 +789,48 @@ private fun HeroCard(
                 }
             }
         }
+    }
+}
+
+/**
+ * The big card's colours and the soft dark fade under its details line, drawn in one pass (no
+ * layout of their own; the gradients are kept until the card's size or colours change). With a
+ * [second] colour: [first] on the left half and [second] on the right, meeting in the middle.
+ */
+private fun Modifier.heroBackground(first: Color?, second: Color?): Modifier = drawWithCache {
+    val width = size.width
+    val divider = 2.dp.toPx()
+    val half = (width - divider) / 2f
+    val rtl = layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl
+    // Each gradient keeps its team's direction (strongest at the card's outer edge when left to right).
+    fun towards(c: Color, from: Float) = Brush.horizontalGradient(
+        0f to c.copy(alpha = 0.98f), 0.7f to c.copy(alpha = 0.75f), 1f to c.copy(alpha = 0.45f),
+        startX = from, endX = from + half
+    )
+    fun away(c: Color, from: Float) = Brush.horizontalGradient(
+        0f to c.copy(alpha = 0.45f), 0.3f to c.copy(alpha = 0.75f), 1f to c.copy(alpha = 0.98f),
+        startX = from, endX = from + half
+    )
+    val firstX = if (rtl) half + divider else 0f
+    val secondX = if (rtl) 0f else half + divider
+    val firstHalf = if (first != null && second != null) towards(first, firstX) else null
+    val secondHalf = if (second != null) away(second, secondX) else null
+    val whole = if (second == null) first?.let { c ->
+        Brush.horizontalGradient(0f to c.copy(alpha = 0.98f), 0.7f to c.copy(alpha = 0.55f), 1f to c.copy(alpha = 0.25f))
+    } else null
+    val fadeHeight = 46.dp.toPx()
+    val fade = Brush.verticalGradient(
+        listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f)),
+        startY = size.height - fadeHeight, endY = size.height
+    )
+    onDrawBehind {
+        if (whole != null) drawRect(whole)
+        if (firstHalf != null && secondHalf != null) {
+            drawRect(firstHalf, Offset(firstX, 0f), Size(half, size.height))
+            drawRect(Color.Black.copy(alpha = 0.35f), Offset(half, 0f), Size(divider, size.height))
+            drawRect(secondHalf, Offset(secondX, 0f), Size(half, size.height))
+        }
+        drawRect(fade, Offset(0f, size.height - fadeHeight), Size(width, fadeHeight))
     }
 }
 

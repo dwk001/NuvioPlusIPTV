@@ -106,7 +106,13 @@ class SportsViewModel @Inject constructor(
     /** The page's days, followed seasons and explicitly chosen source context (My Teams, game pages). */
     val known: StateFlow<List<SportsEvent>> = kotlinx.coroutines.flow.combine(
         repo.known, repo.listingContext, _now.map { it / 60_000L }.distinctUntilChanged()
-    ) { known, context, _ -> SportsEventListings.withContext(known, context, System.currentTimeMillis()) }
+    ) { known, context, _ -> known to context }
+        // A new minute matters only when a context card went live or ended.
+        .map { (known, context) ->
+            Triple(known, context, SportsClock.contextStamp(context, System.currentTimeMillis()))
+        }
+        .distinctUntilChanged { a, b -> a.first === b.first && a.second === b.second && a.third == b.third }
+        .map { (known, context, _) -> SportsEventListings.withContext(known, context, System.currentTimeMillis()) }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), emptyList())
     val listingSourceLeagues = repo.listingSourceLeagues
@@ -151,7 +157,10 @@ class SportsViewModel @Inject constructor(
         _now.map { it / 60_000L }.distinctUntilChanged()
     ) { a, b, id, _ ->
         SportsPageInputs(a.q, a.events, a.known, a.matches, b.first, b.second, b.third, id, System.currentTimeMillis())
-    }.prepareHubPages(rowSnapshot) { input, query, rows ->
+    }
+        // The clock moving on isn't a change until it moves a game between lists (see SportsClock).
+        .distinctUntilChanged { a, b -> a.sameLists(b) }
+        .prepareHubPages(rowSnapshot) { input, query, rows ->
         SportsPageLists.build(repo, query, input.events, input.known, input.matches, input.follows,
             input.settings, input.hasChannels, input.now, rows)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), null)
