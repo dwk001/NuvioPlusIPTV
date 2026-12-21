@@ -1393,7 +1393,10 @@ private fun SportsHub(
                 onQuickWatch = onGameHold,
                 onPick = onPick
             )
-            LiveText(
+            // Not on a TV: two rows of cards need the whole height.
+            val tvRows = androidx.compose.ui.platform.LocalConfiguration.current.uiMode and
+                android.content.res.Configuration.UI_MODE_TYPE_MASK == android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
+            if (!tvRows) LiveText(
                 "$gameHint  ·  ◀ ▶ through a row",
                 color = NuvioTheme.colors.TextTertiary, size = 10.sp,
                 modifier = Modifier.align(Alignment.BottomStart).padding(start = 60.dp, bottom = 8.dp)

@@ -176,7 +176,7 @@ internal fun TvGameStrip(row: SportsRow, requester: FocusRequester, restored: St
         val channels = matches[ev.id].orEmpty()
         val channel = channels.firstOrNull()?.channel?.name ?: ev.broadcasts.firstOrNull().orEmpty()
         val more = (channels.size - 1).coerceAtLeast(0)
-        val leagueLogo = league?.let { SportsFeeds.leagueLogos[it.id] }
+        val leagueLogo = league?.let(::leagueMarkUrl)
         val first = teams.getOrNull(0)?.color ?: leagueColor
         val second = teams.getOrNull(1)?.color ?: lerp(Color(leagueColor), SportsLook.Ink, 0.45f).toArgb()
         val fill = LinearGradient(0f, 0f, cardW, artH * 0.35f,
@@ -243,7 +243,7 @@ internal fun TvGameStrip(row: SportsRow, requester: FocusRequester, restored: St
         snapshotFlow { cursor.index }.collectLatest { at ->
             val near = events.subList((at - 2).coerceIn(0, events.size), (at + 8).coerceIn(0, events.size))
             SportsCrests.load(context, near.flatMap { ev ->
-                listOfNotNull(SportsFeeds.leagueLogos[ev.leagueId]) + ev.sides.mapNotNull { it.team.logo }
+                listOfNotNull(SportsCatalog.league(ev.leagueId)?.let(::leagueMarkUrl)) + ev.sides.mapNotNull { it.team.logo }
             }.distinct())
         }
     }

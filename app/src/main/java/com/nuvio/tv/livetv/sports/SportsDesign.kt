@@ -128,8 +128,27 @@ internal object SportsSpace {
     val Bottom = 30.dp
 }
 
-/** A team colour as a game card shows it: close to the team's own, with only very light ones toned down. */
-internal fun cardColor(c: Color): Color = if (c.luminance() > 0.5f) lerp(c, SportsLook.Ink, 0.35f) else c
+/**
+ * A team colour as a game card shows it: the team's own hue, with very light ones toned down and dark
+ * ones brightened so the card reads as that colour, not as black. Blacks and greys stay as they are.
+ */
+internal fun cardColor(c: Color): Color {
+    if (c.luminance() > 0.5f) return lerp(c, SportsLook.Ink, 0.35f)
+    val max = maxOf(c.red, c.green, c.blue)
+    val min = minOf(c.red, c.green, c.blue)
+    if (max >= CARD_BRIGHTNESS || max - min <= max * 0.25f) return c
+    val k = CARD_BRIGHTNESS / max
+    return Color(c.red * k, c.green * k, c.blue * k)
+}
+
+private const val CARD_BRIGHTNESS = 0.68f
+
+/** The league's mark: the one its feed gave, or ESPN's usual address for the big four. */
+internal fun leagueMarkUrl(league: League): String? = SportsFeeds.leagueLogos[league.id]
+    ?: league.espnPath?.substringAfter('/')?.takeIf { it in ESPN_MARKS }
+        ?.let { "https://a.espncdn.com/i/teamlogos/leagues/500/$it.png" }
+
+private val ESPN_MARKS = setOf("nfl", "nba", "mlb", "nhl")
 
 /** A team colour made dark enough for white text on top of it. */
 internal fun bandColor(c: Color): Color = lerp(c, SportsLook.Ink, if (c.luminance() > 0.5f) 0.5f else if (c.luminance() > 0.25f) 0.25f else 0.08f)
@@ -195,7 +214,7 @@ internal fun Modifier.sportsFrame(
  */
 @Composable
 internal fun LeagueMark(league: League?, size: Dp) {
-    val logo = league?.let { SportsFeeds.leagueLogos[it.id] }
+    val logo = league?.let(::leagueMarkUrl)
     when {
         logo != null -> SportsLogoImage(logo, size, league?.name)
         // A wrestling promotion without an approved logo (AEW, TNA): its name in its colour,
