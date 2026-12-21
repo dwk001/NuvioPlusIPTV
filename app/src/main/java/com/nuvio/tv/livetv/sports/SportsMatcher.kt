@@ -166,13 +166,19 @@ internal class SportsMatcher(
         }
         // Channel names by word, so a game's channels are found without going through every channel.
         val tokenIndex = HashMap<String, MutableIntList>()
-        names.forEachIndexed { i, (_, nn) ->
+        for (i in names.indices) {
             if (i % 256 == 0) checkpoint()
-            for (token in nn.split(' ')) {
-                if (token.isEmpty()) continue
-                val positions = tokenIndex.getOrPut(token) { MutableIntList(1) }
+            // Walked in place: splitting each name allocated lists for every channel on the playlist.
+            val nn = names[i].second
+            var start = 0
+            while (start < nn.length) {
+                if (nn[start] == ' ') { start++; continue }
+                var end = nn.indexOf(' ', start)
+                if (end < 0) end = nn.length
+                val positions = tokenIndex.getOrPut(nn.substring(start, end)) { MutableIntList(1) }
                 // Channels are indexed in order, so a repeated word can only repeat the last position.
                 if (positions.isEmpty() || positions.last() != i) positions.add(i)
+                start = end + 1
             }
         }
         val discNames = names.filter { (_, nn) -> hasWord(nn, "disc golf") }.mapTo(HashSet()) { it.first.key }
