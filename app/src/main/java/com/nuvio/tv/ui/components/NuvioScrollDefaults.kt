@@ -1,6 +1,7 @@
 package com.nuvio.tv.ui.components
 
 import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
@@ -31,4 +32,14 @@ object NuvioScrollDefaults {
             return distance
         }
     }
+}
+
+/** [spec] without the glide: the same landing place, reached in one frame. */
+@OptIn(ExperimentalFoundationApi::class)
+fun jumping(spec: BringIntoViewSpec): BringIntoViewSpec = object : BringIntoViewSpec {
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override val scrollAnimationSpec: AnimationSpec<Float> = snap()
+
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
+        spec.calculateScrollDistance(offset, size, containerSize)
 }

@@ -212,6 +212,7 @@ import com.nuvio.tv.domain.model.resolveCustomThemeColors
 import com.nuvio.tv.domain.deeplink.AppDeepLink
 import com.nuvio.tv.domain.repository.AddonRepository
 import com.nuvio.tv.ui.components.NuvioScrollDefaults
+import com.nuvio.tv.ui.components.jumping
 import com.nuvio.tv.ui.components.BrandWordmark
 import com.nuvio.tv.ui.components.LocalCardDepthStyle
 import com.nuvio.tv.ui.components.LocalLandscapePosterMode
@@ -790,10 +791,12 @@ open class MainActivity : ComponentActivity(), com.nuvio.tv.remote.RemoteInputOw
                 settingsUiStyle = mainUiPrefs.settingsUiStyle
             ) {
                 val defaultBringIntoViewSpec = LocalBringIntoViewSpec.current
-                val bringIntoViewSpec = if (mainUiPrefs.smoothBringIntoViewEnabled) {
-                    NuvioScrollDefaults.smoothScrollSpec
-                } else {
-                    defaultBringIntoViewSpec
+                val bringIntoViewSpec = remember(mainUiPrefs.smoothBringIntoViewEnabled, defaultBringIntoViewSpec) {
+                    // Moving between cards jumps: the setting still picks where a card lands.
+                    jumping(
+                        if (mainUiPrefs.smoothBringIntoViewEnabled) NuvioScrollDefaults.smoothScrollSpec
+                        else defaultBringIntoViewSpec
+                    )
                 }
                 val systemDensity = LocalDensity.current
                 val clampedFontScaleDensity = remember(systemDensity) {

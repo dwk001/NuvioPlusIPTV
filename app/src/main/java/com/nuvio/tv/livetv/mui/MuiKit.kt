@@ -1104,13 +1104,10 @@ internal fun MuiRowScroll(start: Dp = 28.dp, content: @Composable () -> Unit) {
 }
 
 /**
- * The glide used whenever the cursor moves a list. A short LINEAR tween: when a key is held, every
- * repeat starts a new glide, and ease-in/ease-out curves (or the default spring) stop and start again
- * at every row, which is what made scrolling stutter. Linear glides join up into one steady motion.
- * With Motion "Off" there is no glide at all.
+ * How a list moves when the cursor moves it: in one step, with no glide. Every Mui spec reads this,
+ * so cards, guide rows and menus all jump alike.
  */
-internal fun muiScrollSpec(): AnimationSpec<Float> =
-    if (ModernPrefs.animationsOn) tween(durationMillis = 110, easing = androidx.compose.animation.core.LinearEasing) else snap()
+internal fun muiScrollSpec(): AnimationSpec<Float> = snap()
 
 /**
  * Lists that keep the row you are on in the middle of the viewing area (channels and categories):
