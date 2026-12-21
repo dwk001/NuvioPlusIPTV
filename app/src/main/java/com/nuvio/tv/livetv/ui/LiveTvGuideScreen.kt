@@ -2096,8 +2096,11 @@ private fun LiveTvGuideScreenBody(
                     .offset { androidx.compose.ui.unit.IntOffset((pb.left - rb.left).toInt(), (pb.top - rb.top).toInt()) }
                     .size(pb.width.toDp(), pb.height.toDp())
             }
-            // Preview hidden: keep the view (so nothing has to be rebuilt), out of sight.
-            else -> Modifier.size(1.dp)
+            // Preview hidden, or not measured yet: keep the view (so nothing has to be
+            // rebuilt), above the screen. It must not be tiny: a video surface first laid out
+            // at 1dp could stay that size after the preview window was measured, so a channel
+            // resumed on opening Live TV played with a black preview.
+            else -> Modifier.offset(y = (-400).dp).size(320.dp, 180.dp)
         }
         // Full screen: black behind the picture, so channels that don't fill the screen (other
         // shapes, 4:3) show black bars instead of the guide underneath.
