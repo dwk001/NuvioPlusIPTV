@@ -7,14 +7,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SportsPreviewReturnTest {
-    @Test fun `another Sports page cannot consume the original preview`() {
+    @Test fun `a reopened Sports page restores the saved preview once`() {
         val original = SportsPreviewReturn()
         original.prepare(1, "channel-a", "game-a")
         val request = original.pending.value!!
-        val gamePage = SportsPreviewReturn()
-        assertFalse(gamePage.finish(request, 1))
-        assertEquals(request, original.pending.value)
-        assertTrue(original.finish(request, 1))
+        val reopened = SportsPreviewReturn()
+        assertEquals(request, reopened.pending.value)
+        assertTrue(reopened.finish(request, 1))
         assertNull(original.pending.value)
         assertFalse(original.finish(request, 1))
     }
