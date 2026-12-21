@@ -410,7 +410,7 @@ data class SportsSettings(
     val checkChannelsDuringPlayback: Boolean = false
 ) {
     /** What OK on a live game does on this TV: Off until a mode is picked. */
-    val gameAutoplay: SportsAutoplayMode get() = gameAutoplayChoice ?: SportsAutoplayMode.OFF
+    val gameAutoplay: SportsAutoplayMode get() = gameAutoplayChoice ?: SportsAutoplayMode.IMMEDIATE
 
     fun toJson(): String = JSONObject()
         .put("showInSidebar", showInSidebar)

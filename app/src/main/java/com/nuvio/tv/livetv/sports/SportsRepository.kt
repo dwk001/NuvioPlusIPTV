@@ -3227,12 +3227,14 @@ class SportsRepository @Inject constructor(
                 delay(500)
             }
             matchingCheckpoint()
+            com.nuvio.tv.livetv.data.BackgroundWork.awaitRemoteQuiet()
             matcher.configureTable(matchingEvents, guideLeagues, f.words, now, gentle = !pageOnly())
             // All three days from one read of the guide (none at all when it hasn't changed).
             val listings = sportsCatching {
                 matcher.guideListingsDays((-1..1).map { dayStart(it) to dayStart(it + 1) }, guideLeagues, f.words, keys, shift, now)
             }.getOrNull()
             matchingCheckpoint()
+            com.nuvio.tv.livetv.data.BackgroundWork.awaitRemoteQuiet()
             publishGuide(listings)
             val result = matcher.match(
                 SportsMatcher.Input(

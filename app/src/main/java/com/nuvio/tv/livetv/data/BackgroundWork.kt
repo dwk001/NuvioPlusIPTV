@@ -55,6 +55,21 @@ object BackgroundWork {
         }
     }
 
+    /**
+     * Holds optional work until the remote has been still for a moment, on every box, so it does
+     * not land between two presses. Bounded: a held key cannot put it off for good.
+     */
+    suspend fun awaitRemoteQuiet() {
+        var waited = 0L
+        while (waited < MAX_QUIET_WAIT_MS && remoteInputActive()) {
+            delay(QUIET_STEP_MS)
+            waited += QUIET_STEP_MS
+        }
+    }
+
+    private const val MAX_QUIET_WAIT_MS = 1_500L
+    private const val QUIET_STEP_MS = 50L
+
     fun remoteInputActive(): Boolean = SystemClock.uptimeMillis() - lastRemoteInputAt < REMOTE_QUIET_MS
 
     /** Short foreground priority for opening a channel, including provider link resolution. */

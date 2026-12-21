@@ -391,6 +391,16 @@ internal fun MuiSportsScreen(
         }
     }
 
+    // With Game Autoplay on, OK plays and holding OK is the way to the game's page (channels, table, info).
+    // With it off, OK already opens the page, so holding OK keeps playing the game in the video window.
+    val okPlays = settings.gameAutoplay != com.nuvio.tv.livetv.sports.SportsAutoplayMode.OFF
+    fun holdGame(ev: SportsEvent, opener: FocusRequester) {
+        if (okPlays) {
+            gameOpener = opener
+            drawer = ev
+        } else holdPlay(ev)
+    }
+
     val sportsActive = remember(settings, follows) {
         val active = vm.repo.activeLeagues(settings, follows).filter { !it.guideOnly }.map { it.sport }.toSet()
         SportsCatalog.sportsOrder(settings).filter { it in active }
@@ -551,10 +561,10 @@ internal fun MuiSportsScreen(
                             // One video surface at a time: while a game page is open, its own window shows the video.
                             videoOn = settings.videoWindow && drawer == null, events = remember(known, events) { (known + events).distinctBy { it.id } },
                             onFullScreen = { com.nuvio.tv.livetv.ui.LiveTvFullscreen.request(); onOpenLive() },
-                            onHold = { ev -> holdPlay(ev) },
+                            onHold = { ev, opener -> holdGame(ev, opener) },
                             onLeague = { l -> chipSaved = CHIP_ALL; sportPick = l.sport.name; leaguePick = l.id },
                             onMoveLeague = { moveLeague = it })
-                        else -> Sections(d, matches, now, use24h, settings.hideScores, problem, verticalAnimation,
+                        else -> Sections(d, matches, now, use24h, settings.hideScores, problem, verticalAnimation, okPlays = okPlays,
                             highlights = { l -> HighlightsRow(l) { clip -> SportsLaunch.openedFromSports(clip.id); vm.playReplay(com.nuvio.tv.livetv.sports.SportsVideos.match(clip.asVideo()), eventId = null) { onOpenLive() } } },
                             reminders = remember(follows) { follows.reminders.mapTo(HashSet()) { it.eventId } },
                             allEvents = events, dayRange = dayRange,
@@ -568,7 +578,7 @@ internal fun MuiSportsScreen(
                             pending = leagueLoading && !leagueWaitOver,
                             hasTable = leagueHasTable,
                             panel = { hl, m -> MuiSportsSidePanel(vm, hl, remember(known, events) { (known + events).distinctBy { it.id } }, matches, follows, now, use24h, settings.hideScores, settings.videoWindow && drawer == null, m) },
-                            onHold = { ev -> holdPlay(ev) })
+                            onHold = { ev, opener -> holdGame(ev, opener) })
                     }
                 }
             }
@@ -1162,8 +1172,10 @@ private fun Sections(
     hasTable: Boolean = false,
     /** The panel on the right (boards 35–37), given the highlighted game. */
     panel: (@Composable (SportsEvent?, Modifier) -> Unit)? = null,
-    /** Hold OK on a game card: plays it in the video window. */
-    onHold: ((SportsEvent) -> Unit)? = null,
+    /** Hold OK on a game card (see holdGame). */
+    onHold: ((SportsEvent, FocusRequester) -> Unit)? = null,
+    /** OK on a live game plays it (Game Autoplay), which changes what the hint line says. */
+    okPlays: Boolean = true,
 ) {
     val leagueObj = d.league?.let { SportsCatalog.league(it) }
     val spotId = remember { mutableStateOf<String?>(null) }
@@ -1271,7 +1283,7 @@ private fun Sections(
                             ReturnFocusTo(ev.id, opener)
                             MuiMatchCard(ev, dates, use24h, hideScores, channelNameOf(matches, ev), rowArtwork = artwork, moreChannels = moreChannelsOf(matches, ev),
                                 showArt = visibleCardArtwork(rowState, i), rowDetails = details, modifier = Modifier.width(CARD_W).stopAtSportsRowEnd(i == list.lastIndex).onFocusChanged { if (it.hasFocus) spotId.value = ev.id }, reminded = ev.id in reminders,
-                                requester = opener, onLong = onHold?.let { h -> { h(ev) } }) { onOpen(ev, opener) }
+                                requester = opener, onLong = onHold?.let { h -> { h(ev, opener) } }) { onOpen(ev, opener) }
                         }
                     }
                     }
@@ -1310,7 +1322,7 @@ private fun Sections(
         }
     }
     }
-    if (panel != null) MuiText(stringResource(R.string.msp_sections_hint), size = 13, color = Mui.Dim, modifier = Modifier.padding(top = 6.dp, bottom = 10.dp))
+    if (panel != null) MuiText(stringResource(if (okPlays) R.string.msp_sections_hint_ok_plays else R.string.msp_sections_hint), size = 13, color = Mui.Dim, modifier = Modifier.padding(top = 6.dp, bottom = 10.dp))
     }
 }
 
@@ -1648,7 +1660,7 @@ private fun MyRows(
     videoOn: Boolean = true,
     events: List<SportsEvent> = emptyList(),
     onFullScreen: () -> Unit = {},
-    onHold: ((SportsEvent) -> Unit)? = null,
+    onHold: ((SportsEvent, FocusRequester) -> Unit)? = null,
 ) {
     val page = d.rows
     val dates = rememberCardDates(now)
@@ -1731,7 +1743,7 @@ private fun MyRows(
                         RegisterGame("hero", heroState, index, opener)
                         ReturnFocusTo(ev.id, opener)
                         MuiMatchCard(ev, dates, use24h, hideScores, channelNameOf(matches, ev), rowArtwork = artwork, moreChannels = moreChannelsOf(matches, ev), playing = ev.id == playingId, fitPair = fitPair, showArt = visibleCardArtwork(heroState, index), rowDetails = details, modifier = Modifier.width(CARD_W).stopAtSportsRowEnd(ev.id == page.heroes.last().id).spotOn(ev), reminded = ev.id in reminders,
-                            requester = opener, onLong = onHold?.let { h -> { h(ev) } }) { onOpen(ev, opener) }
+                            requester = opener, onLong = onHold?.let { h -> { h(ev, opener) } }) { onOpen(ev, opener) }
                     }
                 }
             }
@@ -1798,7 +1810,7 @@ private fun MyRows(
                             showArt = visibleCardArtwork(rowState, i), rowDetails = details,
                             faded = remember(rowState, i) { derivedStateOf { i < rowState.firstVisibleItemIndex } },
                             modifier = Modifier.width(CARD_W).stopAtSportsRowEnd(i == row.events.lastIndex).spotOn(ev).fadeOffLeft(rowState, i).onFocusChanged { if (it.hasFocus) focusedAt = i }, reminded = ev.id in reminders,
-                            requester = opener, onLong = onHold?.let { h -> { h(ev) } }) { onOpen(ev, opener) }
+                            requester = opener, onLong = onHold?.let { h -> { h(ev, opener) } }) { onOpen(ev, opener) }
                     }
                 }
                 }
