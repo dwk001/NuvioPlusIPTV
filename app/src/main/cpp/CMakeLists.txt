@@ -96,3 +96,12 @@ add_library(nuviosportstext SHARED sports/sports_text.c)
 target_compile_features(nuviosportstext PRIVATE c_std_11)
 target_compile_options(nuviosportstext PRIVATE -O2 -Wall -Wextra)
 target_link_options(nuviosportstext PRIVATE "-Wl,-z,max-page-size=16384")
+
+# Cross-platform flat-arena EPG index and dense Aho-Corasick Sports matcher.
+add_library(nuviosportscore SHARED
+    sports/sports_core_jni.c
+    "${CMAKE_CURRENT_LIST_DIR}/../../../../native/sports-core/nuvio_sports_core.c")
+target_include_directories(nuviosportscore PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../../../native/sports-core")
+target_compile_features(nuviosportscore PRIVATE c_std_11)
+target_compile_options(nuviosportscore PRIVATE -O2 -Wall -Wextra -Werror)
+target_link_options(nuviosportscore PRIVATE "-Wl,-z,max-page-size=16384")
