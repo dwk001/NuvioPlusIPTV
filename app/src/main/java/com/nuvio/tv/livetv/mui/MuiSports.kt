@@ -552,6 +552,7 @@ internal fun MuiSportsScreen(
                     if (chip != CHIP_MINE) DayPills(vm.repo, day, Modifier.padding(end = SIDE_PANEL_ROOM)) { day = it }
 
                     val d = data
+                    androidx.compose.runtime.CompositionLocalProvider(LocalPlainGameRows provides settings.plainGameRows) {
                     when {
                         d == null -> Note(if (loading) stringResource(R.string.mui_loading_scores) else (problem ?: stringResource(R.string.mui_loading)))
                         chip == CHIP_MINE -> MyRows(vm, d, follows, matches, now, use24h, settings.hideScores, verticalAnimation, onOpen = { event, opener ->
@@ -579,6 +580,7 @@ internal fun MuiSportsScreen(
                             hasTable = leagueHasTable,
                             panel = { hl, m -> MuiSportsSidePanel(vm, hl, remember(known, events) { (known + events).distinctBy { it.id } }, matches, follows, now, use24h, settings.hideScores, settings.videoWindow && drawer == null, m) },
                             onHold = { ev, opener -> holdGame(ev, opener) })
+                    }
                     }
                 }
             }
@@ -1207,8 +1209,10 @@ private fun Sections(
     val circles = d.allSport == Sport.FOOTBALL.name
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val headerCount = if (leagueObj != null || (circles && d.sportLeagues.isNotEmpty())) 1 else 0
-    val artwork = rememberSportsArtwork(listState, groups, headerCount) { index, positions ->
-        groups.getOrNull(index - headerCount)?.let { (title, events) ->
+    val plainRows = LocalPlainGameRows.current
+    val artwork = rememberSportsArtwork(listState, groups to plainRows, headerCount) { index, positions ->
+        if (plainRows) emptyList()
+        else groups.getOrNull(index - headerCount)?.let { (title, events) ->
             positions.window("h:$title", events, 0)
         }.orEmpty()
     }
@@ -1672,9 +1676,11 @@ private fun MyRows(
     val reminders = remember(follows) { follows.reminders.mapTo(HashSet()) { it.eventId } }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val hasGames = page != null && (page.heroes.isNotEmpty() || page.rows.isNotEmpty())
-    val artwork = rememberSportsArtwork(listState, page, now / 60_000L) { index, positions ->
+    val plainRows = LocalPlainGameRows.current
+    val artwork = rememberSportsArtwork(listState, page to plainRows, now / 60_000L) { index, positions ->
         val heroes = page?.heroes.orEmpty()
-        if (index == 0 && heroes.isNotEmpty()) positions.window("hero", heroes, 0)
+        if (plainRows) emptyList()
+        else if (index == 0 && heroes.isNotEmpty()) positions.window("hero", heroes, 0)
         else page?.rows?.getOrNull(index - if (heroes.isEmpty()) 0 else 1)?.let { row ->
             positions.window(row.key, row.events, row.startAt(now))
         }.orEmpty()
@@ -1876,7 +1882,8 @@ internal fun MuiMatchCard(
     val official = officialLeagueColor(league)
     // Tennis players have no crests (the feed gives a flag at best): the card is drawn as the tournament's, with both names.
     val crests = two && sport != Sport.TENNIS
-    val details = if (rowDetails == null) showArt else remember(rowDetails, showArt) {
+    val plainRows = LocalPlainGameRows.current
+    val details = if (plainRows) NO_ART else if (rowDetails == null) showArt else remember(rowDetails, showArt) {
         derivedStateOf { rowDetails.value && showArt?.value != false }
     }
     val c1 = if (crests) rememberTeamPaint(sides[0].team, details) else official
@@ -1891,6 +1898,26 @@ internal fun MuiMatchCard(
         ?: if (ev.state != GameState.LIVE && !midnightFight) startLabel(LocalContext.current, ev, use24h) else null
     val day = remember(ev.startMs, midnightFight, dates) { dates.label(ev.startMs, midnightFight) }
     val tag = remember(channelName) { channelName?.let { shortChannelName(it) } }
+    if (plainRows) {
+        val plain = remember(ev, hideScores) {
+            if (two) sides.map { side ->
+                PlainSide(side.rankedName(), if (hideScores || !ev.hasScore) "" else side.score.orEmpty(), Color(side.team.color ?: league?.color ?: 0xFF51607AL))
+            } else listOf(PlainSide(ev.title, "", null))
+        }
+        val status = when {
+            playing -> stringResource(R.string.iptv_sports_playing_badge)
+            ev.state == GameState.LIVE -> stringResource(R.string.mpb_live).uppercase(Locale.getDefault())
+            else -> badge ?: ""
+        }
+        val more = if (tag != null && moreChannels > 0) "+$moreChannels" else null
+        MuiPlainCard(
+            header = listOfNotNull(if (reminded) "🔔" else null, league?.name).joinToString(" "),
+            status = status, live = ev.state == GameState.LIVE && !playing, sides = plain,
+            footer = listOfNotNull(day, tag, more).joinToString("  "),
+            modifier = modifier, requester = requester, onLong = onLong, onClick = onClick,
+        )
+        return
+    }
     // The design picked in Sports settings. Gradient (the default) is the original card; the others draw their own
     // background and place the crests by their own values (MuiCardMath.kt). Games without two crests keep the gradient.
     val style = CardStyles.current
@@ -1980,6 +2007,9 @@ internal fun MuiMatchCard(
         }
     }
 }
+
+/** Keeps the crest colours from being read for cards that never show them. */
+private val NO_ART: State<Boolean> = mutableStateOf(false)
 
 private fun artRequest(ctx: android.content.Context, url: String, width: Int, height: Int) =
     coil3.request.ImageRequest.Builder(ctx).data(url).size(width = width, height = height).build()
