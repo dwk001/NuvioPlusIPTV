@@ -634,6 +634,10 @@ object SportsCatalog {
         // quick pass. The full way below, for letters with accents and the like, is much slower,
         // and Sports runs this for every show in the guide.
         if (s.all { it.code < 128 }) return asciiNorm(s)
+        return foldNorm(s) ?: fullNorm(s)
+    }
+
+    private fun fullNorm(s: String): String {
         val plain = Normalizer.normalize(plainSmall(s), Normalizer.Form.NFD).replace(MARKS, "")
         return " " + plain.lowercase(Locale.ROOT).replace("&", " and ").replace(NOT_WORD, " ").trim().replace(SPACES, " ") + " "
     }
@@ -683,40 +687,70 @@ object SportsCatalog {
      */
     @get:JvmName("folds")
     internal val folds: CharArray by lazy {
-        // Every character on a line of its own, taken through norm's steps in one go.
+        // Every character on a line of its own, taken apart in one go.
         val all = StringBuilder(2 * 65_536)
         for (code in 0..0xFFFF) {
             val c = code.toChar()
             all.append(if (c == '\n' || c.isSurrogate() || c in SMALL) ' ' else c).append('\n')
         }
-        val lines = Normalizer.normalize(all, Normalizer.Form.NFD).replace(MARKS, "").lowercase(Locale.ROOT)
+        val lines = Normalizer.normalize(all, Normalizer.Form.NFD)
         val out = CharArray(65_536)
         var at = 0
         for (code in 0..0xFFFF) {
             val c = code.toChar()
-            val end = lines.indexOf('\n', at)
-            val small = SMALL.indexOf(c)
-            val kept = if (small >= 0) PLAIN[small].toString() else lines.substring(at, end)
-            at = end + 1
-            fun means(it: Char) = it == '&' || it in 'a'..'z' || it in '0'..'9'
-            var value = when {
-                c.isSurrogate() -> FOLD_ASK
-                kept.isEmpty() -> 0
-                kept.none(::means) -> ' '.code
-                kept.length == 1 -> kept[0].code
-                else -> FOLD_ASK
+            var to = 0.toChar()
+            var several = false
+            while (lines[at] != '\n') {
+                val part = lines[at++].lowercaseChar()
+                val means = part in 'a'..'z' || part in '0'..'9' || part == '&'
+                when (part.category) {
+                    CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK -> Unit
+                    else -> if (means && to != 0.toChar() && to != ' ') several = true
+                        else if (means) to = part else if (to == 0.toChar()) to = ' '
+                }
             }
+            at++
+            val small = SMALL.indexOf(c)
+            if (small >= 0) to = PLAIN[small].takeIf { it != '+' } ?: ' '
+            var value = if (several || c.isSurrogate()) FOLD_ASK else to.code
             if (c.isLetter()) value = value or FOLD_LETTER
             if (c.isLetterOrDigit()) value = value or FOLD_WORD
             if (small >= 0) value = value or FOLD_SMALL
             out[code] = value.toChar()
         }
-        out
+        out.also { foldsReady = it }
     }
+    /** [folds] once something in the background has made them: too much work for the screen to wait on. */
+    @Volatile private var foldsReady: CharArray? = null
     private const val FOLD_LETTER = 0x100
     private const val FOLD_WORD = 0x200
     private const val FOLD_SMALL = 0x400
     private const val FOLD_ASK = 0x800
+
+    /** [norm] for accented and foreign text, a character at a time from [folds]; null when they aren't made yet or can't tell. */
+    private fun foldNorm(s: String): String? {
+        val folds = foldsReady ?: return null
+        val sb = StringBuilder(s.length + 8).append(' ')
+        var space = true
+        var small = false
+        for (c in s) {
+            val fold = folds[c.code].code
+            if (fold and FOLD_ASK != 0) return null
+            // Small raised letters are a word of their own.
+            if ((fold and FOLD_SMALL != 0) != small) {
+                small = !small
+                if (!space) { sb.append(' '); space = true }
+            }
+            when (val to = (fold and 0xFF).toChar()) {
+                0.toChar() -> Unit
+                ' ' -> if (!space) { sb.append(' '); space = true }
+                '&' -> { if (!space) sb.append(' '); sb.append("and "); space = true }
+                else -> { sb.append(to); space = false }
+            }
+        }
+        if (!space || sb.length == 1) sb.append(' ')
+        return sb.toString()
+    }
 
     /** [norm] for text with no letters outside plain ASCII: the same result, without the slow steps. */
     private fun asciiNorm(s: String): String {
