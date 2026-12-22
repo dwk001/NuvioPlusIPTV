@@ -1087,10 +1087,11 @@ internal fun MuiFlagFor(title: String, size: Dp, modifier: Modifier = Modifier) 
 @Composable
 internal fun MuiScrollSpec(content: @Composable () -> Unit) {
     val peek = with(LocalDensity.current) { 64.dp.toPx() }
-    val spec = remember(peek) {
+    val jump = LocalCardsJump.current
+    val spec = remember(peek, jump) {
         object : BringIntoViewSpec {
             override val scrollAnimationSpec: AnimationSpec<Float>
-                get() = muiScrollSpec()
+                get() = muiScrollSpec(jump)
 
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
                 val end = offset + size
@@ -1117,10 +1118,11 @@ internal fun MuiScrollSpec(content: @Composable () -> Unit) {
 internal fun MuiRowScroll(start: Dp = 28.dp, content: @Composable () -> Unit) {
     val startPx = with(LocalDensity.current) { start.toPx() }
     val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
-    val spec = remember(startPx, rtl) {
+    val jump = LocalCardsJump.current
+    val spec = remember(startPx, rtl, jump) {
         object : BringIntoViewSpec {
             override val scrollAnimationSpec: AnimationSpec<Float>
-                get() = muiScrollSpec()
+                get() = muiScrollSpec(jump)
 
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
                 val d = if (rtl) (offset + size) - (containerSize - startPx) else offset - startPx
@@ -1133,10 +1135,16 @@ internal fun MuiRowScroll(start: Dp = 28.dp, content: @Composable () -> Unit) {
 }
 
 /**
- * How a list moves when the cursor moves it: in one step, with no glide. Every Mui spec reads this,
- * so cards, guide rows and menus all jump alike.
+ * The glide used whenever the cursor moves a list. A short LINEAR tween: when a key is held, every
+ * repeat starts a new glide, and ease-in/ease-out curves (or the default spring) stop and start again
+ * at every row, which is what made scrolling stutter. Linear glides join up into one steady motion.
+ * With Motion "Off", or where the page asks for a [jump], there is no glide at all.
  */
-internal fun muiScrollSpec(): AnimationSpec<Float> = snap()
+internal fun muiScrollSpec(jump: Boolean = false): AnimationSpec<Float> =
+    if (ModernPrefs.animationsOn && !jump) tween(durationMillis = 110, easing = androidx.compose.animation.core.LinearEasing) else snap()
+
+/** True on a page whose cards move in one step instead of sliding (Sports settings, Jump Between Cards). */
+internal val LocalCardsJump = androidx.compose.runtime.staticCompositionLocalOf { false }
 
 /**
  * Lists that keep the row you are on in the middle of the viewing area (channels and categories):

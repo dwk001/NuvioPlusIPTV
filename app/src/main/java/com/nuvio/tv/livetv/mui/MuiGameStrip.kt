@@ -1,5 +1,6 @@
 package com.nuvio.tv.livetv.mui
 
+import androidx.compose.animation.core.animate
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -8,6 +9,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.CornerRadius
@@ -45,10 +47,16 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.asPainter
+import com.nuvio.tv.livetv.modern.ModernPrefs
 import com.nuvio.tv.livetv.sports.*
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 /** Where a row's cursor is. One per row, kept while the row is scrolled away. */
 internal class GameStripCursor(initial: Int, var id: String? = null) {
@@ -59,6 +67,24 @@ internal class GameStripCursor(initial: Int, var id: String? = null) {
             save = { listOf(it.index, it.id.orEmpty()) },
             restore = { GameStripCursor(it[0] as Int, (it[1] as String).ifEmpty { null }) },
         )
+    }
+}
+
+/** The row on its way to the cursor's card: the cursor is there at once and the cards slide after it, as a list scrolls. */
+private class RowSlide {
+    /** How far the cards still are from their place, in pixels. */
+    val away = mutableFloatStateOf(0f)
+    private var going: Job? = null
+
+    /** The cards start [by] pixels further off than they are now. A press during a slide adds to it, as in a list. */
+    fun start(by: Float, scope: CoroutineScope) {
+        // With animations off on the TV nothing slides.
+        if (scope.coroutineContext[MotionDurationScale]?.scaleFactor == 0f) return
+        going?.cancel()
+        away.floatValue += by
+        going = scope.launch {
+            animate(away.floatValue, 0f, animationSpec = muiScrollSpec()) { now, _ -> away.floatValue = now }
+        }
     }
 }
 
@@ -486,9 +512,9 @@ internal fun MuiGameStrip(
         return found
     }
 
-    fun DrawScope.focusFrame(h: Float) {
+    fun DrawScope.focusFrame(h: Float, seen: Float) {
         fun ring(by: Float, color: Color, width: Float) = drawRoundRect(color, Offset(-by, -by),
-            Size(cardW + 2 * by, h + 2 * by), CornerRadius(corner + by), style = Stroke(width))
+            Size(cardW + 2 * by, h + 2 * by), CornerRadius(corner + by), style = Stroke(width), alpha = seen)
         val inner = 1.dp.toPx()
         val w = 3.dp.toPx() + inner
         for (i in 1..6) ring(w + i * 2.6.dp.toPx(), accent.copy(alpha = 0.115f * (1f - (i - 1) / 6f)), 2.8.dp.toPx())
@@ -572,6 +598,11 @@ internal fun MuiGameStrip(
         snapshotFlow { Triple(cursor.index, row.height.floatValue, focused) }.collectLatest { latestPrepare() }
     }
 
+    val slide = remember { RowSlide() }
+    val slides = ModernPrefs.animationsOn && !LocalCardsJump.current
+    val scope = rememberCoroutineScope()
+    // While Down or Up is held and the rows fly past, no card shows the ring (as in MuiFocusBox).
+    val passing = LocalSportsLanding.current?.dragging
     MuiFocusBox(
         modifier = modifier.fillMaxWidth().height(8.dp + CARD_H + captionBlock + 8.dp)
             .onPreviewKeyEvent { event ->
@@ -586,6 +617,7 @@ internal fun MuiGameStrip(
                 if (event.type == KeyEventType.KeyDown) {
                     cursor.index = next
                     cursor.id = events[next].id
+                    if (slides) slide.start(step * (cardW + gap), scope)
                 }
                 true
             }
@@ -611,29 +643,38 @@ internal fun MuiGameStrip(
             val top = 8.dp.toPx()
             val h = artHeight(size.height)
             val current = cursor.index.coerceIn(0, events.lastIndex)
-            val first = if (hideEarlier) current else maxOf(0, current - 1)
             val canvasWidth = size.width
             val canvasHeight = size.height
             val away = LinkedHashMap(row.pictures)
+            val span = cardW + gap
+            // Where the cursor's card is: its place, or on the way there.
+            val start = room + slide.away.floatValue
             clipRect(0f, -room, canvasWidth, canvasHeight + room) {
-                var i = first
-                var x = room + (first - current) * (cardW + gap)
-                while (x < canvasWidth && i <= events.lastIndex) {
+                fun show(i: Int) {
+                    val x = start + (i - current) * span
+                    // My Sports: a game fades out as it slides past the first place.
+                    val seen = if (hideEarlier && x < room) 1f + (x - room) / span else 1f
+                    if (seen < 0.01f) return
                     val card = cardAt(i)
                     // A card that only needs an update keeps its picture until its turn comes (prepareAround).
                     // Not observed: the row's changes above say when to draw again.
                     if (away.remove(card.ev.id)?.height != h)
                         androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { prepare(card, h) }
+                    val layer = row.pictures.getValue(card.ev.id).layer
+                    if (layer.alpha != seen) layer.alpha = seen
                     // Whole pixels, so a card kept as a picture stays sharp.
                     translate(x.roundToInt().toFloat(), top.roundToInt().toFloat()) {
                         // Under the picture, which holds the caption too: the glow never covers the words.
-                        if (focused && i == current) focusFrame(h)
-                        drawRecorded(row.pictures.getValue(card.ev.id).layer)
+                        if (focused && i == current && passing?.value != true) focusFrame(h, seen)
+                        drawRecorded(layer)
                     }
-                    x += cardW + gap
-                    i++
                 }
-                row.across = i - current
+                val first = (current - floor((start + cardW) / span).toInt()).coerceIn(0, events.lastIndex)
+                val last = (current + ceil((canvasWidth - start) / span).toInt() - 1).coerceIn(first, events.lastIndex)
+                for (i in first..last) if (i != current) show(i)
+                // On top, so its glow lies over the cards beside it.
+                show(current)
+                row.across = ceil((canvasWidth - room) / span).toInt()
             }
             // The ones just off either end stay ready for the next press.
             drawUnseen(away.values)

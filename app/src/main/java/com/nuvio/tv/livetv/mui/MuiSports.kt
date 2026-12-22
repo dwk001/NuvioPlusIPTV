@@ -443,8 +443,9 @@ internal fun MuiSportsScreen(
     }
 
     // Read the app setting before the shorter horizontal animation is installed.
-    val verticalAnimation = sportsVerticalAnimation(LocalBringIntoViewSpec.current, ModernPrefs.animationsOn)
+    val verticalAnimation = sportsVerticalAnimation(LocalBringIntoViewSpec.current, ModernPrefs.animationsOn && !settings.jumpBetweenCards)
     val backdropPage = remember { BackdropPage() }
+    androidx.compose.runtime.CompositionLocalProvider(LocalCardsJump provides settings.jumpBetweenCards) {
     MuiTheme {
     MuiScrollSpec {
         MuiScale {
@@ -613,6 +614,7 @@ internal fun MuiSportsScreen(
           }
         }
         }
+    }
     }
     }
 
@@ -1378,7 +1380,7 @@ private fun Sections(
         groups.forEach { (title, list) ->
             val rowKey = "h:$title"
             item(key = rowKey, contentType = SportsGameRow) {
-                Column {
+                Column(Modifier.graphicsLayer { }) {
                     SectionTitle(title)
                     Spacer(Modifier.height(10.dp))
                     val rowState = rememberLazyListState(
@@ -1864,7 +1866,8 @@ private fun MyRows(
     val fitPair = maxHeight >= minRowHeight * 2
     fun LazyItemScope.rowPlacement(): Modifier {
         val height = if (fitPair) Modifier.fillParentMaxHeight(0.5f) else Modifier
-        return height.padding(bottom = 4.dp).focusGroup()
+        // A layer of its own: while the list slides, the row only moves and is not drawn again.
+        return height.graphicsLayer { }.padding(bottom = 4.dp).focusGroup()
     }
     CardShelfRoom(artwork.shelf, listState)
     SportsColumn(

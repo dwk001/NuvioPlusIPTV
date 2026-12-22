@@ -243,6 +243,12 @@ fun SportsSettingsContent(
                         { update { it.copy(plainGameRows = !it.plainGameRows) } }
                     )
                     SettingsToggleRow(
+                        stringResource(R.string.iptv_sports_jump_cards),
+                        stringResource(R.string.iptv_sports_jump_cards_hint),
+                        s.jumpBetweenCards,
+                        { update { it.copy(jumpBetweenCards = !it.jumpBetweenCards) } }
+                    )
+                    SettingsToggleRow(
                         stringResource(R.string.iptv_sports_only_my_channels),
                         stringResource(R.string.iptv_sports_only_my_channels_hint),
                         s.onlyOnMyChannels,
