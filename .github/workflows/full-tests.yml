@@ -49,12 +49,38 @@ jobs:
         env:
           CI_USE_DEBUG_SIGNING: 'true'
           JAVA_TOOL_OPTIONS: "-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2"
+          # Empty: every test of every module.
+          ONLY: |
+            com.nuvio.tv.core.sync.ProfileSettingsPluginSyncTest
+            com.nuvio.tv.data.local.PlayerSettingsDiagnosticsIsolationTest
+            com.nuvio.tv.data.repository.TraktAuthServiceTest
+            com.nuvio.tv.data.repository.TraktLibraryServiceDiskCacheTest
+            com.nuvio.tv.data.simkl.SimklLibraryServiceTest
+            com.nuvio.tv.livetv.data.AdaptiveLiveBufferPreferencesTest
+            com.nuvio.tv.livetv.data.LiveTvPlaylistStreamingTest
+            com.nuvio.tv.livetv.data.LiveTvSetupChangesTest
+            com.nuvio.tv.livetv.data.VodGroupCleanupPreferencesTest
+            com.nuvio.tv.livetv.ondemand.OnDemandHomeViewModelTest
+            com.nuvio.tv.livetv.ondemand.VodDownloadAppFolderTest
+            com.nuvio.tv.livetv.ondemand.VodPicturesTest
+            com.nuvio.tv.livetv.player.AdaptiveLiveSourceEligibilityTest
+            com.nuvio.tv.livetv.player.LiveTvDecoderRecoveryTest
+            com.nuvio.tv.livetv.player.LiveTvEndedRecoveryTest
+            com.nuvio.tv.livetv.player.LiveTvRewindStartupTest
+            com.nuvio.tv.livetv.player.LocalTsPlaylistTrackerTest
+            com.nuvio.tv.settings.sharing.MediaSharingTest
+            com.nuvio.tv.ui.components.PlaybackAvailabilityViewModelTest
+            com.nuvio.tv.ui.screens.player.AfrPreflightPolicyTest
+            com.nuvio.tv.ui.screens.player.SubtitleCredentialScopeTest
+            com.nuvio.tv.ui.screens.player.autosync.AutoSyncReliabilityAndEdgeCasesTest
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'ndk;29.0.14206865' > /dev/null
+          tasks=(:app:testFullDebugUnitTest)
+          for suite in $ONLY; do tasks+=(--tests "$suite"); done
+          if [[ -z "${ONLY//[[:space:]]/}" ]]; then tasks+=(:vpn-core:test :vpn-android:testDebugUnitTest); fi
           # Failing tests do not fail this command. A download that is refused does, so it is tried again.
           for try in 1 2 3; do
-            bash gradlew -I "$RUNNER_TEMP/tests.init.gradle.kts" --continue --max-workers=3 \
-              :app:testFullDebugUnitTest :vpn-core:test :vpn-android:testDebugUnitTest && exit 0
+            bash gradlew -I "$RUNNER_TEMP/tests.init.gradle.kts" --continue --max-workers=3 "${tasks[@]}" && exit 0
             sleep 60
           done
           exit 1
@@ -68,6 +94,17 @@ jobs:
           import glob, xml.etree.ElementTree as ET
           total = skipped = 0
           bad = []
+          def trace(text):
+              """The exceptions and the first frames of our own code under each."""
+              out, ours = [], 0
+              for line in (text or '').splitlines():
+                  if not line.startswith('\tat'):
+                      ours = 0
+                      if line.strip() and not line.startswith('\t...'): out.append(line[:240])
+                  elif 'com.nuvio' in line and ours < 6:
+                      ours += 1
+                      out.append('    ' + line.strip()[3:200])
+              return '\n'.join('      ' + l for l in out[:40])
           for path in glob.glob('**/build/test-results/**/TEST-*.xml', recursive=True):
               suite = ET.parse(path).getroot()
               for case in suite.iter('testcase'):
@@ -76,10 +113,14 @@ jobs:
                   for kind in ('failure', 'error'):
                       hit = case.find(kind)
                       if hit is not None:
-                          bad.append((case.get('classname') + ' > ' + case.get('name'), (hit.get('message') or hit.text or '')[:300].replace('\n', ' ')))
+                          bad.append((case.get('classname') + ' > ' + case.get('name'), (hit.get('message') or hit.text or '')[:300].replace('\n', ' '), trace(hit.text)))
           print(f'{total} tests, {len(bad)} failed, {skipped} skipped')
-          for name, why in sorted(bad):
+          for name, why, _ in sorted(bad):
               print(name, '|', why)
+          print('---- where')
+          for name, why, where in sorted(bad):
+              print(name)
+              print(where)
           PY
       - uses: actions/upload-artifact@v4
         if: always()
