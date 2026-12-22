@@ -1723,9 +1723,9 @@ class SportsRepository @Inject constructor(
 
     /** A short fingerprint of the last answer per league: the same answer isn't read or saved again. */
     private val lastAnswer = java.util.concurrent.ConcurrentHashMap<String, Long>()
-    private fun sameAsLast(key: String, raws: List<String>): Boolean {
+    private fun sameAsLast(key: String, raws: List<SportsReply>): Boolean {
         var h = raws.size.toLong()
-        for (r in raws) h = h * 1_000_003L + r.length * 31L + r.hashCode()
+        for (r in raws) h = h * 1_000_003L + r.fingerprint
         return lastAnswer.put(key, h) == h
     }
 
@@ -1842,7 +1842,7 @@ class SportsRepository @Inject constructor(
                 // One request for the whole week; a feed that won't take a range of days: a day at a time.
                 // A day at a time (ESPN turns down a range of days).
                 val askDirect = feeds.sharedDead(now) || (useDirect && feeds.scoreboardRefusal(l, now) == null)
-                val raws: List<String>? = if (askDirect) singleDays.mapNotNull { d ->
+                val raws: List<SportsReply>? = if (askDirect) singleDays.mapNotNull { d ->
                     com.nuvio.tv.livetv.data.BackgroundWork.awaitOnDemandIdle()
                     sportsCatching { feeds.scoreboardDayRaw(l, d) }.getOrNull()
                 }
@@ -2055,7 +2055,7 @@ class SportsRepository @Inject constructor(
         val gate = Semaphore(if (smallMemory) 1 else 3)
         coroutineScopeFetch(due) { l ->
             gate.withPermit {
-                val raws: List<String> = singleDays.mapNotNull { d ->
+                val raws: List<SportsReply> = singleDays.mapNotNull { d ->
                     com.nuvio.tv.livetv.data.BackgroundWork.awaitOnDemandIdle()
                     sportsCatching { feeds.scoreboardDayRaw(l, d) }.getOrNull()
                 }
@@ -2115,8 +2115,10 @@ class SportsRepository @Inject constructor(
         val list = withContext(com.nuvio.tv.livetv.data.BackgroundWork.quiet) { mergeSchedule(raws) }
         scheduleData.update { it + (t.key to LeagueData(list, at, null)) }
         sportsCatching {
-            File(dir, "ts_${safe(t.key)}.json").writeText("$at\n" + raws.joinToString(RAW_SEP) { (rl, raw) -> rl.id + "\t" + raw })
+            // Only the short form: the feed's own answers (a whole season each, several megabytes a
+            // team) used to be saved beside it and were never read again while it was there.
             File(dir, "ts2_${safe(t.key)}.json").writeText("P$at\n" + SportsEventCodec.encode(list))
+            File(dir, "ts_${safe(t.key)}.json").delete()
         }
     }
 
@@ -2242,7 +2244,7 @@ class SportsRepository @Inject constructor(
      * A league's games for the three days around today: one request for the whole range; if the
      * feed won't take that, one request per day; failing that, whatever day the feed picks.
      */
-    private suspend fun fetchScoreboard(l: League, @Suppress("UNUSED_PARAMETER") from: String, @Suppress("UNUSED_PARAMETER") to: String, days: List<String>): List<String> {
+    private suspend fun fetchScoreboard(l: League, @Suppress("UNUSED_PARAMETER") from: String, @Suppress("UNUSED_PARAMETER") to: String, days: List<String>): List<SportsReply> {
         // ESPN turns down a range of days ("20261019-20261021": HTTP 400, in every league), so
         // a day at a time (the ESPN check in nuvio-data showed it). The days are independent
         // requests, so they go out together: the wait is one round trip, not three.
@@ -2273,7 +2275,7 @@ class SportsRepository @Inject constructor(
      * job being a few minutes behind, doesn't turn into a direct ESPN call for every one of the
      * ~150 leagues this covers, every few minutes.
      */
-    private fun fetchViaSharedCache(l: League, days: List<String>, now: Long, directProblem: String? = null): List<String>? {
+    private fun fetchViaSharedCache(l: League, days: List<String>, now: Long, directProblem: String? = null): List<SportsReply>? {
         scoreCheckpoint(l.id)
         // days = [yesterday, today, tomorrow]; today can go a little longer between shared
         // refreshes than the app would ask for it itself, edge days much longer still.
@@ -2285,7 +2287,7 @@ class SportsRepository @Inject constructor(
             return fetchViaSharedCache(l, days, now, directProblem)
         }
         val found = read?.raws.orEmpty()
-        val byDay = days.map { d -> d to found[d] }
+        val byDay = days.map { d -> d to found[d]?.let(SportsReply::of) }
         val have = byDay.mapNotNull { it.second }
         val missing = byDay.filter { it.second == null }.map { it.first }
         if (missing.isEmpty()) return have
@@ -2312,7 +2314,7 @@ class SportsRepository @Inject constructor(
      * a schedule, not a live score), falling back to a direct day-at-a-time ESPN call only for a
      * day the cache hasn't reached yet, once this league's own week data has gone stale.
      */
-    private suspend fun fetchWeekViaSharedCache(l: League, singleDays: List<String>, now: Long): List<String>? {
+    private suspend fun fetchWeekViaSharedCache(l: League, singleDays: List<String>, now: Long): List<SportsReply>? {
         com.nuvio.tv.livetv.data.BackgroundWork.awaitOnDemandIdle()
         val read = feeds.espnSharedRead(l.id, "week", singleDays, now) { 6 * HOUR }
         if (read?.unchanged == true) {
@@ -2321,7 +2323,7 @@ class SportsRepository @Inject constructor(
             return fetchWeekViaSharedCache(l, singleDays, now)
         }
         val found = read?.raws.orEmpty()
-        val byDay = singleDays.map { d -> d to found[d] }
+        val byDay = singleDays.map { d -> d to found[d]?.let(SportsReply::of) }
         val have = byDay.mapNotNull { it.second }
         val missing = byDay.filter { it.second == null }.map { it.first }
         if (missing.isEmpty()) return have
@@ -3793,7 +3795,7 @@ class SportsRepository @Inject constructor(
         if (cached != null && cached.sig == sig && System.currentTimeMillis() - cached.at < (if (ev.state == GameState.LIVE) 25_000 else 30 * MINUTE)) return@withContext cached
         if (tsdbId != null && ev.state == GameState.PRE) return@withContext null
         val root = runCatching {
-            if (tsdbId != null) SportsFeeds.tsdbSummary(feeds.tsdbGameRaw(tsdbId), ev) else feeds.summaryJson(league, id)
+            if (tsdbId != null) SportsFeeds.tsdbSummary(feeds.tsdbGameRaw(tsdbId), ev) else feeds.summaryJson(league, id, videos = ev.state == GameState.POST)
         }.getOrNull() ?: return@withContext cached
         val plays = if (ev.state == GameState.PRE) emptyList() else runCatching { SportsFeeds.parseSummary(root) }.getOrDefault(emptyList())
         val extras = runCatching { SportsExtras.parse(root, ev, league.sport, context) }.getOrDefault(GameExtras())
