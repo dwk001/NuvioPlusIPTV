@@ -1,0 +1,88 @@
+name: Full tests
+
+# Runs every unit test on this branch and on the version it started from, so a failure that was there
+# before can be told from a new one. Read-only, no secrets.
+on:
+  push:
+    branches: ['claude/project-thread-9spgtr']
+    paths: ['.github/workflows/full-tests.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ours, rev: '' }
+          - { name: before, rev: 2c61e92db }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Go back to the version this branch started from
+        if: matrix.rev != ''
+        run: git checkout --quiet --detach '${{ matrix.rev }}'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+          cache-dependency-path: vpn-android/native/go.sum
+      - name: Same test settings for both versions
+        run: |
+          cat > "$RUNNER_TEMP/tests.init.gradle.kts" <<'KTS'
+          allprojects {
+              tasks.withType<Test>().configureEach {
+                  maxHeapSize = "5g"
+                  ignoreFailures = true
+              }
+          }
+          KTS
+      - name: Unit tests
+        env:
+          CI_USE_DEBUG_SIGNING: 'true'
+          JAVA_TOOL_OPTIONS: "-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2"
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'ndk;29.0.14206865' > /dev/null
+          bash gradlew -I "$RUNNER_TEMP/tests.init.gradle.kts" --continue --max-workers=3 \
+            :app:testFullDebugUnitTest :vpn-core:test :vpn-android:testDebugUnitTest
+      - name: Python tests
+        if: always()
+        run: python3 -m unittest discover -s scripts/tests -p '*test*.py' || true
+      - name: What failed
+        if: always()
+        run: |
+          python3 - <<'PY' | tee "result-${{ matrix.name }}.txt"
+          import glob, xml.etree.ElementTree as ET
+          total = skipped = 0
+          bad = []
+          for path in glob.glob('**/build/test-results/**/TEST-*.xml', recursive=True):
+              suite = ET.parse(path).getroot()
+              for case in suite.iter('testcase'):
+                  total += 1
+                  skipped += case.find('skipped') is not None
+                  for kind in ('failure', 'error'):
+                      hit = case.find(kind)
+                      if hit is not None:
+                          bad.append((case.get('classname') + ' > ' + case.get('name'), (hit.get('message') or hit.text or '')[:300].replace('\n', ' ')))
+          print(f'{total} tests, {len(bad)} failed, {skipped} skipped')
+          for name, why in sorted(bad):
+              print(name, '|', why)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tests-${{ matrix.name }}
+          path: |
+            result-*.txt
+            **/build/test-results/**/TEST-*.xml
+          retention-days: 7
