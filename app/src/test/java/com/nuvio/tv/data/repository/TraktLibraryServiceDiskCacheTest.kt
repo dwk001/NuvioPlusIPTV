@@ -332,6 +332,7 @@ class TraktLibraryServiceDiskCacheTest {
         assertNull(store.read(1))
         assertTrue(withTimeout(2_000) { service.observeAllItems().first { it.isEmpty() } }.isEmpty())
         checked.complete(Unit)
+        Unit
     }
 
     @Test

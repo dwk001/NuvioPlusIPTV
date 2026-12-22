@@ -13,7 +13,7 @@ import org.junit.rules.ExternalResource
  * Lets a host test make real HTTP calls to its own local server. Android's VPN start-up provider is
  * absent here, so the app's wrapper would refuse every call; only that wrapper is replaced.
  */
-internal class LoopbackWithoutVpn : ExternalResource() {
+class LoopbackWithoutVpn : ExternalResource() {
     override fun before() {
         mockkStatic(VpnHttpClient::class)
         every { VpnHttpClient.wrap(any()) } answers {

@@ -3787,7 +3787,7 @@ class SportsRepository @Inject constructor(
         val tsdbId = if (league.espnPath == null && ev.id.startsWith("tsdb:") && ev.home != null) ev.id.substringAfterLast(':') else null
         val id = ev.espnId ?: tsdbId ?: return@withContext null
         if (league.espnPath == null && tsdbId == null) return@withContext null
-        val sig = "${ev.away?.score}-${ev.home?.score}-${ev.state}"
+        val sig = summarySig(ev)
         val cached = synchronized(summaryCache) { summaryCache[ev.id] }
         if (cached != null && cached.sig == sig && System.currentTimeMillis() - cached.at < (if (ev.state == GameState.LIVE) 25_000 else 30 * MINUTE)) return@withContext cached
         if (tsdbId != null && ev.state == GameState.PRE) return@withContext null
@@ -3805,10 +3805,22 @@ class SportsRepository @Inject constructor(
     /** The game's scoring plays (touchdowns, goals…), when ESPN has them. */
     suspend fun scoringPlays(ev: SportsEvent): List<ScoringPlay> {
         if (ev.state == GameState.PRE) return emptyList()
-        val plays = summaryFor(ev)?.plays.orEmpty()
+        return shownPlays(summaryFor(ev), ev)
+    }
+
+    /** The scoring plays read before, at this same score, without asking for anything. */
+    fun knownPlays(ev: SportsEvent): List<ScoringPlay> {
+        if (ev.state == GameState.PRE) return emptyList()
+        return shownPlays(synchronized(summaryCache) { summaryCache[ev.id] }?.takeIf { it.sig == summarySig(ev) }, ev)
+    }
+
+    private fun shownPlays(summary: GameSummary?, ev: SportsEvent): List<ScoringPlay> {
+        val plays = summary?.plays.orEmpty()
         // Score Delay: a play past the score shown waits until that score shows.
         return if (scoreDelayMs.value > 0) SportsScoreDelay.playsUpTo(plays, ev) else plays
     }
+
+    private fun summarySig(ev: SportsEvent) = "${ev.away?.score}-${ev.home?.score}-${ev.state}"
 
     /** Everything else about the game ESPN has (see [GameExtras]); null when there's nothing to ask. */
     suspend fun gameExtras(ev: SportsEvent): GameExtras? = heldExtras(ev)?.shown
