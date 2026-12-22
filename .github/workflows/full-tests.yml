@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: ours, rev: '' }
+          - { name: repeat, rev: '' }
     steps:
       # A plain clone: actions/checkout trips over libmpv-android, a submodule without an address.
       - name: Fetch the version to test
@@ -74,12 +74,12 @@ jobs:
           JAVA_TOOL_OPTIONS: "-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2"
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'ndk;29.0.14206865' > /dev/null
+          # A busy machine is what they failed on.
+          for busy in 1 2 3 4 5; do (while :; do :; done) & done
+          trap 'kill $(jobs -p)' EXIT
           for try in $(seq 10); do
             bash gradlew -q -I "$RUNNER_TEMP/tests.init.gradle.kts" :app:testFullDebugUnitTest --rerun \
-              --tests com.nuvio.tv.livetv.data.LiveTvSetupChangesTest --tests com.nuvio.tv.livetv.data.LiveTvPlaylistStreamingTest \
-              --tests com.nuvio.tv.livetv.data.AdaptiveLiveBufferPreferencesTest --tests com.nuvio.tv.livetv.data.VodGroupCleanupPreferencesTest \
-              --tests com.nuvio.tv.data.repository.TraktLibraryServiceDiskCacheTest --tests com.nuvio.tv.livetv.ondemand.VodPicturesTest \
-              --tests com.nuvio.tv.ui.screens.player.autosync.AutoSyncReliabilityAndEdgeCasesTest || true
+              --tests com.nuvio.tv.livetv.stalker.StalkerMimeProbeTest --tests com.nuvio.tv.ui.screens.home.HomeEnrichmentRepositoryBoundaryTest || true
             echo "round $try done"
           done
       - name: Python tests
