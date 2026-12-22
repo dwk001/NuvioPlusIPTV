@@ -16,21 +16,22 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 
-/** What decides whether an accessibility service is there to read the screen to someone. */
-internal data class ScreenService(val feedback: Int, val capabilities: Int, val system: Boolean)
+/** What decides whether an accessibility service is there to read the screen to someone. [trusted]: from the TV or Google. */
+internal data class ScreenService(val feedback: Int, val capabilities: Int, val trusted: Boolean)
 
 /**
  * TV launchers and button mappers install an accessibility service just to see key presses. With one
  * of those on, every highlight move described the whole page to it (5 ms or so of each frame), and
- * nothing listened. Anything that could be reading to someone counts: speech, braille, sound or
- * vibration, touch exploration, magnification, and every service that came with the TV (TalkBack,
- * Switch Access).
+ * nothing listened. Anything that could be reading to someone counts: speech, braille or sound,
+ * touch exploration, magnification, and every service from the TV or Google (TalkBack, Switch
+ * Access, Voice Access). Vibration alone doesn't: button mappers declare it, and a reader always
+ * declares one of the others with it.
  */
 internal fun readsScreen(service: ScreenService): Boolean =
-    service.system || service.feedback and READER_FEEDBACK != 0 || service.capabilities and READER_CAPABILITIES != 0
+    service.trusted || service.feedback and READER_FEEDBACK != 0 || service.capabilities and READER_CAPABILITIES != 0
 
 private const val READER_FEEDBACK = AccessibilityServiceInfo.FEEDBACK_SPOKEN or AccessibilityServiceInfo.FEEDBACK_BRAILLE or
-    AccessibilityServiceInfo.FEEDBACK_AUDIBLE or AccessibilityServiceInfo.FEEDBACK_HAPTIC
+    AccessibilityServiceInfo.FEEDBACK_AUDIBLE
 private const val READER_CAPABILITIES = AccessibilityServiceInfo.CAPABILITY_CAN_REQUEST_TOUCH_EXPLORATION or
     AccessibilityServiceInfo.CAPABILITY_CAN_CONTROL_MAGNIFICATION
 
@@ -41,8 +42,9 @@ private fun screenIsRead(context: Context): Boolean {
     // With none on there is nothing to save, and screen tests still need the descriptions.
     return services.isEmpty() || services.any { info ->
         val app = info.resolveInfo?.serviceInfo?.applicationInfo
-        val system = app == null || app.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
-        readsScreen(ScreenService(info.feedbackType, info.capabilities, system))
+        val trusted = app == null || app.packageName.startsWith("com.google.android.") ||
+            app.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+        readsScreen(ScreenService(info.feedbackType, info.capabilities, trusted))
     }
 }
 
