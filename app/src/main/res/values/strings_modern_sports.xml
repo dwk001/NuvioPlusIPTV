@@ -49,6 +49,7 @@
     <string name="msp_attendance">Attendance</string>
     <string name="msp_weather">Weather</string>
     <string name="msp_on_tv">On TV</string>
+    <string name="msp_spread">Spread</string>
     <string name="msp_round">Round</string>
     <string name="msp_sports_settings">Sports settings</string>
     <string name="msp_now" formatted="true">Now %1$s</string>

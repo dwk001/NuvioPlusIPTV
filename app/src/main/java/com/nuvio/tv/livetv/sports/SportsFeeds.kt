@@ -935,10 +935,14 @@ internal class SportsFeeds(
             }
             val events = root.optJSONArray("events") ?: return emptyList()
             val out = ArrayList<SportsEvent>()
+            val spreads = HashMap<String, SportsSpreads.Line>()
             for (i in 0 until events.length()) {
                 val ev = events.optJSONObject(i) ?: continue
-                runCatching { parseEvent(league, ev) }.getOrNull()?.let { out += it }
+                val game = runCatching { parseEvent(league, ev) }.getOrNull() ?: continue
+                out += game
+                runCatching { SportsSpreads.read(ev, game) }.getOrNull()?.let { spreads[game.id] = it }
             }
+            SportsSpreads.learn(spreads)
             return out
         }
 
