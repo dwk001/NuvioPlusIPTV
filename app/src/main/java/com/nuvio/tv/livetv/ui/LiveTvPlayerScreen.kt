@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.C
 import androidx.media3.ui.AspectRatioFrameLayout
 import kotlinx.coroutines.Dispatchers
@@ -346,6 +347,20 @@ fun LiveTvPlayerScreen(
         }
         if (rowShowing && rowChannels.isNotEmpty()) {
             ChannelGuideWindow(viewModel, rowChannels, (recentFocus ?: 1) - 1, now, settings.epgOffsetMinutes)
+        }
+    }
+    val idleChannel = playback.channelKey?.takeIf {
+        playback.isPlaying && !playback.isBuffering && !playback.userPaused && playback.error == null &&
+            playback.catchupTitle == null && !playingRecording && !panelFull && !overlayOpen &&
+            !sportsGamesOpen && !gamePanelOpen && dialog == PlayerDialog.NONE && browseKey == null
+    }
+    val playerLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    if (idleChannel != null && android.os.Build.VERSION.SDK_INT != android.os.Build.VERSION_CODES.O) {
+        LaunchedEffect(playerLifecycle, idleChannel, guideVersion, ui.selectedGroupId,
+            ui.channels.size, ui.allVisibleChannels.size, settings.epgFutureDays, settings.epgOffsetMinutes) {
+            playerLifecycle.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+                viewModel.warmGuideWhileWatching(idleChannel)
+            }
         }
     }
     var lastBrowseStepAt by remember { mutableStateOf(0L) }
