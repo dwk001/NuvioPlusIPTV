@@ -19,7 +19,6 @@ jobs:
       matrix:
         include:
           - { name: ours, rev: '' }
-          - { name: before, rev: 2c61e92db }
     steps:
       # A plain clone: actions/checkout trips over libmpv-android, a submodule without an address.
       - name: Fetch the version to test
@@ -52,8 +51,13 @@ jobs:
           JAVA_TOOL_OPTIONS: "-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2"
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'ndk;29.0.14206865' > /dev/null
-          bash gradlew -I "$RUNNER_TEMP/tests.init.gradle.kts" --continue --max-workers=3 \
-            :app:testFullDebugUnitTest :vpn-core:test :vpn-android:testDebugUnitTest
+          # Failing tests do not fail this command. A download that is refused does, so it is tried again.
+          for try in 1 2 3; do
+            bash gradlew -I "$RUNNER_TEMP/tests.init.gradle.kts" --continue --max-workers=3 \
+              :app:testFullDebugUnitTest :vpn-core:test :vpn-android:testDebugUnitTest && exit 0
+            sleep 60
+          done
+          exit 1
       - name: Python tests
         if: always()
         run: cd scripts && python3 -m unittest discover -s tests -t . || true
