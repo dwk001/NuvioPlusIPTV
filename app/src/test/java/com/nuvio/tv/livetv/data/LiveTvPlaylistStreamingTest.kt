@@ -1,5 +1,6 @@
 package com.nuvio.tv.livetv.data
 
+import com.nuvio.tv.applicationWithTexts
 import com.nuvio.tv.livetv.model.LiveTvSettings
 import com.nuvio.tv.livetv.model.PlaylistGroupOrder
 import com.nuvio.tv.livetv.model.PlaylistSource
@@ -45,7 +46,7 @@ class LiveTvPlaylistStreamingTest {
         coEvery { prefs.updatePlaylists(any()) } coAnswers {
             playlists = firstArg<(List<PlaylistSource>) -> List<PlaylistSource>>().invoke(playlists)
         }
-        return LiveTvRepository(RuntimeEnvironment.getApplication(), prefs, mockk(relaxed = true), mockk(relaxed = true))
+        return LiveTvRepository(applicationWithTexts(), prefs, mockk(relaxed = true), mockk(relaxed = true))
     }
 
     private suspend fun build(repo: LiveTvRepository) {
