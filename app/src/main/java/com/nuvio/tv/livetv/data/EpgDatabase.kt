@@ -1887,6 +1887,22 @@ class EpgDatabase @Inject constructor(@ApplicationContext context: Context) :
 
     fun startSportsRows(): SportsRowsWriter = SportsRowsWriter()
 
+    /** Removes the sports-shows table an earlier test build left behind, finished or not (up to 200,000 shows). */
+    fun dropSportsRows() {
+        val db = writableDatabase
+        val there = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sports_rows'", null).use { it.moveToFirst() }
+        if (!there) return
+        db.beginTransaction()
+        try {
+            db.delete("meta", "k = ?", arrayOf("sports_rows"))
+            db.execSQL("DROP TABLE sports_rows")
+            db.execSQL("DROP TABLE IF EXISTS sports_words")
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     /** [scanListings] over the sports-shows table, with each show's cleaned-up title and description. */
     fun scanSportsRows(
         fromMs: Long,

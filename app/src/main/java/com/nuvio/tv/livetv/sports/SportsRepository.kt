@@ -85,10 +85,9 @@ class SportsRepository @Inject constructor(
     // In the app's cache (see SportsDiskCache); made again if "Clear cache" emptied it meanwhile.
     private val sportsDir = SportsDiskCache.directory(context.filesDir, context.cacheDir)
     private val dir: File get() = sportsDir.apply { mkdirs() }
-    // Keep the optional guide index and parity checks on the existing test-channel gate.
-    private val matcher = SportsMatcher(guideDb, sportsDir, sportsTable = com.nuvio.tv.BuildConfig.NUVIO_CHANNEL == "test",
-        validateSportsTable = com.nuvio.tv.BuildConfig.NUVIO_CHANNEL == "test",
-        lowRam = MemoryBudget.isLowRamTier, checkpoint = ::matcherStep)
+    // Without the optional guide index, in every build. On a big guide it filled up after about 28 s of
+    // work, was thrown away, and was started again at the next search; reading the guide itself takes one.
+    private val matcher = SportsMatcher(guideDb, sportsDir, lowRam = MemoryBudget.isLowRamTier, checkpoint = ::matcherStep)
     /** The long part of a search is running (the quick channels before it are not held back). */
     @Volatile private var guideSearch = false
     private val matcherPace = com.nuvio.tv.livetv.data.BackgroundWork.RemotePacer()
@@ -1164,6 +1163,7 @@ class SportsRepository @Inject constructor(
                     "${first.size} of the page's own in ${(tFirst - t0) / 1000.0} s)"
             )
             awaitFirstRound()
+            scope.launch(com.nuvio.tv.livetv.data.BackgroundWork.quiet) { runCatching { guideDb.dropSportsRows() } }
             runCatching { updateLoop() }.onFailure { Log.w(TAG, "Sports updates stopped", it) }
         }
         scope.launch { matchLoop() }
