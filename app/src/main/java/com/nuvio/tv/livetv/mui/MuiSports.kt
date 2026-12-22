@@ -1267,6 +1267,7 @@ private fun Sections(
     Column(Modifier.fillMaxSize()) {
     Row(Modifier.weight(1f).fillMaxWidth()) {
     Box(Modifier.weight(1f).fillMaxHeight()) {
+    CardShelfRoom(artwork.shelf, listState)
     SportsColumn(
         Modifier.fillMaxSize().glowRoom().gameListFade(right = panel != null, bottom = listState.canScrollForward),
         state = listState,
@@ -1323,7 +1324,7 @@ private fun Sections(
                         val opener = remember { FocusRequester() }
                         RegisterLanding(rowKey, opener)
                         ReturnCard.id?.let { target -> if (list.any { it.id == target }) ReturnFocusTo(target, opener) }
-                        MuiGameStrip(list, cursor, opener, dates, use24h, hideScores, matches, reminders, null, artwork,
+                        MuiGameStrip(rowKey, list, cursor, opener, dates, use24h, hideScores, matches, reminders, null, artwork,
                             modifier = Modifier.glowRoom().trackSportsRow(rowKey).muiBackRow {
                                 if (cursor.index == 0) false else { cursor.index = 0; cursor.id = list.firstOrNull()?.id; true }
                             },
@@ -1780,6 +1781,7 @@ private fun MyRows(
         val height = if (fitPair) Modifier.fillParentMaxHeight(0.5f) else Modifier
         return height.padding(bottom = 4.dp).focusGroup()
     }
+    CardShelfRoom(artwork.shelf, listState)
     SportsColumn(
         Modifier.fillMaxSize().glowRoom().gameListFade(right = true),
         state = listState,
@@ -1806,7 +1808,7 @@ private fun MyRows(
                         val opener = remember { FocusRequester() }
                         RegisterLanding("hero", opener)
                         ReturnCard.id?.let { target -> if (page.heroes.any { it.id == target }) ReturnFocusTo(target, opener) }
-                        MuiGameStrip(page.heroes, cursor, opener, dates, use24h, hideScores, matches, reminders, playingId, artwork,
+                        MuiGameStrip("hero", page.heroes, cursor, opener, dates, use24h, hideScores, matches, reminders, playingId, artwork,
                             modifier = Modifier.glowRoom().trackSportsRow("hero").muiBackRow {
                                 if (cursor.index == 0) false else { cursor.index = 0; cursor.id = page.heroes.firstOrNull()?.id; true }
                             },
@@ -1872,7 +1874,7 @@ private fun MyRows(
                     RegisterLanding(row.key, startReq)
                     ReturnCard.id?.let { target -> if (row.events.any { it.id == target }) ReturnFocusTo(target, startReq) }
                     Box(Modifier.fillMaxWidth().then(if (fitPair) Modifier.weight(1f, fill = false) else Modifier)) {
-                        MuiGameStrip(row.events, cursor, startReq, dates, use24h, hideScores, matches, reminders, playingId, artwork,
+                        MuiGameStrip(row.key, row.events, cursor, startReq, dates, use24h, hideScores, matches, reminders, playingId, artwork,
                             modifier = Modifier.glowRoom().trackSportsRow(row.key).muiBackRow {
                                 if (cursor.index == start || start !in row.events.indices) false
                                 else { cursor.index = start; cursor.id = row.events[start].id; true }
@@ -2395,8 +2397,7 @@ internal class SportsCrestWindow<T : Any> {
 internal class SportsArtworkPositions {
     val logos = SportsCrestWindow<android.graphics.Bitmap>()
     val badges = LeagueBadgeWindow<coil3.Image>()
-    /** How tall the rows' cards came out, so the next row's can be prepared before it is on screen. */
-    var stripCardHeight = 0f
+    val shelf = CardShelf()
     private val positions = mutableMapOf<String, Int>()
 
     fun save(key: String, start: Int) { positions[key] = start }
