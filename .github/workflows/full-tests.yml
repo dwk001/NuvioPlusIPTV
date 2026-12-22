@@ -21,13 +21,12 @@ jobs:
           - { name: ours, rev: '' }
           - { name: before, rev: 2c61e92db }
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - name: Go back to the version this branch started from
-        if: matrix.rev != ''
-        run: git checkout --quiet --detach '${{ matrix.rev }}'
+      # A plain clone: actions/checkout trips over libmpv-android, a submodule without an address.
+      - name: Fetch the version to test
+        run: |
+          git clone --quiet "https://github.com/$GITHUB_REPOSITORY.git" .
+          git checkout --quiet --detach "${{ matrix.rev || github.sha }}"
+          git log -1 --oneline
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -57,7 +56,7 @@ jobs:
             :app:testFullDebugUnitTest :vpn-core:test :vpn-android:testDebugUnitTest
       - name: Python tests
         if: always()
-        run: python3 -m unittest discover -s scripts/tests -p '*test*.py' || true
+        run: cd scripts && python3 -m unittest discover -s tests -t . || true
       - name: What failed
         if: always()
         run: |
