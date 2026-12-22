@@ -51,12 +51,14 @@ class LiveTvPlaylistStreamingTest {
 
     private suspend fun build(repo: LiveTvRepository) {
         // Kotlin mangles the JVM name because buildChannels returns Result<Int>.
-        suspendCoroutineUninterceptedOrReturn<Result<Int>> { continuation ->
+        val built = suspendCoroutineUninterceptedOrReturn<Any?> { continuation ->
             LiveTvRepository::class.java.declaredMethods.single {
                 it.name.substringBefore('-') == "buildChannels" && it.parameterCount == 2
             }.apply { isAccessible = true }
                 .invoke(repo, "fixture", continuation)
-        }.getOrThrow()
+        }
+        // A Result when it had to wait for its thread, the bare number when it was done before that.
+        if (built is Result<*>) built.getOrThrow() else check(built is Int) { "$built" }
     }
 
     private fun markedPlaylist(live: Int = 50, vod: Int = 50): String = buildString {
