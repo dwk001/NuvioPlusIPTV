@@ -7,6 +7,9 @@ on:
     branches: ['claude/project-thread-9spgtr']
     paths: ['.github/workflows/full-tests.yml']
 
+concurrency:
+  group: full-tests
+  cancel-in-progress: true
 permissions:
   contents: read
 
