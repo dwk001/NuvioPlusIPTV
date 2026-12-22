@@ -1,6 +1,7 @@
 package com.nuvio.tv.livetv.mui
 
-import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,9 +50,11 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.asPainter
 import com.nuvio.tv.livetv.modern.ModernPrefs
 import com.nuvio.tv.livetv.sports.*
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -71,20 +74,36 @@ internal class GameStripCursor(initial: Int, var id: String? = null) {
 }
 
 /** The row on its way to the cursor's card: the cursor is there at once and the cards slide after it, as a list scrolls. */
-private class RowSlide {
-    /** How far the cards still are from their place, in pixels. */
+internal class RowSlide {
+    /** How far the cards still are from their place, in whole pixels, so a move too small to see draws nothing. */
     val away = mutableFloatStateOf(0f)
+    private var left = 0f
     private var going: Job? = null
 
     /** The cards start [by] pixels further off than they are now. A press during a slide adds to it, as in a list. */
     fun start(by: Float, scope: CoroutineScope) {
+        val scale = scope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
         // With animations off on the TV nothing slides.
-        if (scope.coroutineContext[MotionDurationScale]?.scaleFactor == 0f) return
-        going?.cancel()
-        away.floatValue += by
+        if (scale == 0f) return
+        move(left + by)
+        if (going?.isActive == true) return
         going = scope.launch {
-            animate(away.floatValue, 0f, animationSpec = muiScrollSpec()) { now, _ -> away.floatValue = now }
+            // A list starts its glide anew on every frame, for whatever distance is left by then. So the cards set off
+            // quickly and slow down over about half a second, however short the glide itself is.
+            val glide = muiScrollSpec().vectorize(Float.VectorConverter)
+            val still = AnimationVector1D(0f)
+            var last = withFrameNanos { it }
+            while (abs(left) >= 0.5f) withFrameNanos { now ->
+                move(glide.getValueFromNanos(((now - last) / scale).roundToLong(), AnimationVector1D(left), still, still).value)
+                last = now
+            }
+            move(0f)
         }
+    }
+
+    private fun move(to: Float) {
+        left = to
+        away.floatValue = to.roundToInt().toFloat()
     }
 }
 

@@ -125,6 +125,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import com.nuvio.tv.livetv.data.BackgroundWork
 import com.nuvio.tv.core.image.PlaybackDecodeGate
@@ -1537,18 +1538,28 @@ internal fun Modifier.sportsGameRowFocus(fallback: FocusRequester? = null): Modi
 internal fun Modifier.stopAtSportsRowEnd(last: Boolean): Modifier =
     if (!last) this else onPreviewKeyEvent { it.key == Key.DirectionRight }
 
+/** Enough to put the next game's panel together a part at a time (see [MuiMySpotlight]). */
+private const val PANEL_READY_MS = 120L
+
 /** Settle once for the whole banner or panel, before looking up art, scorers or standings. */
 @Composable
 internal fun SportsHighlight(
     selection: State<String?>,
     column: LazyListState? = null,
+    /** Given the next selection [PANEL_READY_MS] before [content] is, for a panel that is put together ahead. */
+    coming: MutableState<String?>? = null,
     content: @Composable (String?) -> Unit,
 ) {
     var displayed by remember(selection) { mutableStateOf(selection.value) }
     LaunchedEffect(selection, column) {
         snapshotFlow { selection.value }.collectLatest { id ->
             if (id != displayed) {
-                delay(com.nuvio.tv.livetv.sports.ROW_PREVIEW_DELAY_MS)
+                val wait = com.nuvio.tv.livetv.sports.ROW_PREVIEW_DELAY_MS
+                if (coming == null) delay(wait) else {
+                    delay(wait - PANEL_READY_MS)
+                    coming.value = id
+                    delay(PANEL_READY_MS)
+                }
                 // Held scrolling leaves focus on the first game until release.
                 // Let the landing select its game before committing a preview.
                 if (column != null && column.isScrollInProgress) {
@@ -1853,10 +1864,12 @@ private fun MyRows(
             modifier = Modifier.padding(end = 48.dp))
         Spacer(Modifier.height(12.dp))
     } else {
-        SportsHighlight(spotId, listState) { id ->
-            val spot = id?.let { page?.heroes?.firstOrNull { it.id == id } ?: page?.byId?.get(id) } ?: firstGame
+        val coming = remember { mutableStateOf<String?>(null) }
+        fun game(id: String?) = id?.let { page?.heroes?.firstOrNull { it.id == id } ?: page?.byId?.get(id) }
+        SportsHighlight(spotId, listState, coming) { id ->
+            val spot = game(id) ?: firstGame
             if (spot != null) {
-                MuiMySpotlight(vm, spot, follows, matches, now, use24h, hideScores, Modifier.padding(end = 48.dp))
+                MuiMySpotlight(vm, spot, game(coming.value) ?: spot, follows, matches, use24h, hideScores, Modifier.padding(end = 48.dp))
                 Spacer(Modifier.height(12.dp))
             }
         }
