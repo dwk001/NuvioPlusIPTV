@@ -675,6 +675,49 @@ object SportsCatalog {
         return sb?.toString() ?: s
     }
 
+    /**
+     * What [norm] makes of each character, for the native guide-text scan (sports_text.c), so it cleans up
+     * accented and foreign text exactly like [norm] without its slow steps. The low byte is the letter or digit
+     * it becomes, a space for anything that only separates words, '&', or 0 for an accent that just goes away.
+     * Above it: what kind of character it is. [FOLD_ASK] is one that only [norm] itself can judge.
+     */
+    @get:JvmName("folds")
+    internal val folds: CharArray by lazy {
+        // Every character on a line of its own, taken through norm's steps in one go.
+        val all = StringBuilder(2 * 65_536)
+        for (code in 0..0xFFFF) {
+            val c = code.toChar()
+            all.append(if (c == '\n' || c.isSurrogate() || c in SMALL) ' ' else c).append('\n')
+        }
+        val lines = Normalizer.normalize(all, Normalizer.Form.NFD).replace(MARKS, "").lowercase(Locale.ROOT)
+        val out = CharArray(65_536)
+        var at = 0
+        for (code in 0..0xFFFF) {
+            val c = code.toChar()
+            val end = lines.indexOf('\n', at)
+            val small = SMALL.indexOf(c)
+            val kept = if (small >= 0) PLAIN[small].toString() else lines.substring(at, end)
+            at = end + 1
+            fun means(it: Char) = it == '&' || it in 'a'..'z' || it in '0'..'9'
+            var value = when {
+                c.isSurrogate() -> FOLD_ASK
+                kept.isEmpty() -> 0
+                kept.none(::means) -> ' '.code
+                kept.length == 1 -> kept[0].code
+                else -> FOLD_ASK
+            }
+            if (c.isLetter()) value = value or FOLD_LETTER
+            if (c.isLetterOrDigit()) value = value or FOLD_WORD
+            if (small >= 0) value = value or FOLD_SMALL
+            out[code] = value.toChar()
+        }
+        out
+    }
+    private const val FOLD_LETTER = 0x100
+    private const val FOLD_WORD = 0x200
+    private const val FOLD_SMALL = 0x400
+    private const val FOLD_ASK = 0x800
+
     /** [norm] for text with no letters outside plain ASCII: the same result, without the slow steps. */
     private fun asciiNorm(s: String): String {
         val sb = StringBuilder(s.length + 8).append(' ')

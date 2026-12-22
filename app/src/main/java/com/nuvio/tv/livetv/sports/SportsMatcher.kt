@@ -1212,9 +1212,11 @@ internal class SportsMatcher(
     ) {
         val pace = Pacer(gentle)
         SportsGuideText(words, wantDesc, checkpoint, onRow, nativeEnabled = nativeTextEnabled).use { text ->
-            db.scanListingsGrouped(from, to, minStop) { channels, start, stop, title, descr, cat ->
+            db.scanListingsGrouped(from, to, minStop) { channels, start, stop, show ->
                 pace.tick()
-                text.add(channels, start, stop, title, descr, cat)
+                text.add(channels, start, stop, show.titleChars.data, show.titleChars.sizeCopied,
+                    show.descriptionChars.data, if (show.hasDescription) show.descriptionChars.sizeCopied else -1,
+                    show.categoryChars.data, if (show.hasCategory) show.categoryChars.sizeCopied else -1)
             }
             text.finish()
         }

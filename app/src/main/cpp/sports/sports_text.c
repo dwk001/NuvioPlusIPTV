@@ -1,4 +1,4 @@
-/* Batched ASCII Sports prefilter; managed code owns Unicode fallback and scoring. */
+/* Batched Sports prefilter; managed code owns scoring, and the rare text only it can clean up. */
 #include <jni.h>
 #include <pthread.h>
 #include <stdint.h>
@@ -6,7 +6,7 @@
 #include <string.h>
 #include <limits.h>
 
-#define MAX_TERMS 4096
+#define MAX_TERMS 16384
 #define MAX_TERM_CHARS 262144
 #define MAX_ROWS 256
 #define MAX_CHARS 65536
@@ -14,8 +14,17 @@
 #define ALPHABET 37
 #define DENSE_EDGE_THRESHOLD 4
 #define MAX_DENSE_NODES 2048
+/* What SportsCatalog.folds says about a character: what it is cleaned up to, and what kind it is. */
+#define FOLDS 65536
+#define FOLD_TO(f) ((uint8_t)(f))
+#define FOLD_LETTER 0x100
+#define FOLD_WORD 0x200
+#define FOLD_SMALL 0x400
+#define FOLD_ASK 0x800
+/* A letter or digit that stays one, whatever is around it. */
+#define ORDINARY(f) (((f) & (FOLD_WORD | FOLD_SMALL | FOLD_ASK)) == FOLD_WORD && FOLD_TO(f) >= '0')
 
-typedef struct { int edge, fail, terminal, output, dense; } Node;
+typedef struct { int edge, terminal, dense; } Node;
 typedef struct { int symbol, target, next; } Edge;
 typedef struct Dictionary {
     jlong handle;
@@ -24,7 +33,7 @@ typedef struct Dictionary {
     Node *node;
     Edge *edge;
     int32_t *dense; /* flat dense_count * ALPHABET transition table for high-degree nodes */
-    int *length;
+    jchar *fold;
     struct Dictionary *next;
 } Dictionary;
 typedef struct { int row, title_length, description_length; uint8_t *title, *description; } Result;
@@ -43,7 +52,7 @@ static void error(JNIEnv *env, const char *type, const char *message) {
 static void invalid(JNIEnv *env, const char *message) { error(env, "java/lang/IllegalArgumentException", message); }
 static void oom(JNIEnv *env) { error(env, "java/lang/OutOfMemoryError", "Bounded native Sports allocation failed"); }
 static void destroy_dictionary(Dictionary *d) {
-    if (d) { free(d->node); free(d->edge); free(d->dense); free(d->length); free(d); }
+    if (d) { free(d->node); free(d->edge); free(d->dense); free(d->fold); free(d); }
 }
 static inline int symbol_u8(uint8_t c) {
     if (c == ' ') return 0;
@@ -59,7 +68,7 @@ static inline int edge_target(const Dictionary *d, int node, int key) {
     return -1;
 }
 static void initialize_node(Node *node) {
-    node->edge = -1; node->fail = 0; node->terminal = -1; node->output = -1; node->dense = -1;
+    node->edge = -1; node->terminal = 0; node->dense = -1;
 }
 static Dictionary *lookup_locked(jlong handle) {
     for (Dictionary *d = registry; d; d = d->next)
@@ -125,11 +134,12 @@ static int build_dense_tables(Dictionary *d) {
     return 1;
 }
 
-JNIEXPORT jlong JNICALL Java_com_nuvio_tv_livetv_sports_SportsTextNative_nativeCreate(JNIEnv *env, jclass cls, jobjectArray terms) {
+JNIEXPORT jlong JNICALL Java_com_nuvio_tv_livetv_sports_SportsTextNative_nativeCreate(JNIEnv *env, jclass cls, jobjectArray terms, jcharArray folds) {
     (void)cls;
     if (!terms) { invalid(env, "Terms cannot be null"); return 0; }
+    if (!folds || (*env)->GetArrayLength(env, folds) != FOLDS) { invalid(env, "Use one fold for each character"); return 0; }
     jsize count = (*env)->GetArrayLength(env, terms);
-    if (count < 1 || count > MAX_TERMS) { invalid(env, "Use1..4096normalized terms"); return 0; }
+    if (count < 1 || count > MAX_TERMS) { invalid(env, "Use 1..16384 normalized terms"); return 0; }
     int total = 0;
     for (jsize i = 0; i < count; i++) {
         jstring term = (jstring)(*env)->GetObjectArrayElement(env, terms, i);
@@ -144,8 +154,10 @@ JNIEXPORT jlong JNICALL Java_com_nuvio_tv_livetv_sports_SportsTextNative_nativeC
     d->capacity = total + 1;
     d->node = (Node *)malloc((size_t)d->capacity * sizeof(Node));
     d->edge = (Edge *)malloc((size_t)total * sizeof(Edge));
-    d->length = (int *)malloc((size_t)count * sizeof(int));
-    if (!d->node || !d->edge || !d->length) { destroy_dictionary(d); oom(env); return 0; }
+    d->fold = (jchar *)malloc(FOLDS * sizeof(jchar));
+    if (!d->node || !d->edge || !d->fold) { destroy_dictionary(d); oom(env); return 0; }
+    (*env)->GetCharArrayRegion(env, folds, 0, FOLDS, d->fold);
+    if ((*env)->ExceptionCheck(env)) { destroy_dictionary(d); return 0; }
     initialize_node(&d->node[0]); d->nodes = 1;
     int copied = 0;
     for (jsize i = 0; i < count; i++) {
@@ -159,7 +171,6 @@ JNIEXPORT jlong JNICALL Java_com_nuvio_tv_livetv_sports_SportsTextNative_nativeC
         copied += n;
         const jchar *text = (*env)->GetStringChars(env, term, NULL);
         if (!text) { (*env)->DeleteLocalRef(env, term); destroy_dictionary(d); return 0; }
-        d->length[i] = n;
         int current = 0, valid = 1;
         for (jsize p = 0; p < n; p++) {
             if (text[p] >= 128) { valid = 0; break; }
@@ -176,30 +187,13 @@ JNIEXPORT jlong JNICALL Java_com_nuvio_tv_livetv_sports_SportsTextNative_nativeC
             current = child;
         }
         (*env)->ReleaseStringChars(env, term, text); (*env)->DeleteLocalRef(env, term);
-        if (!valid || d->node[current].terminal >= 0) {
+        if (!valid || d->node[current].terminal) {
             destroy_dictionary(d);
             invalid(env, "Terms must be unique normalized lowercase ASCII words/phrases"); return 0;
         }
-        d->node[current].terminal = i;
+        d->node[current].terminal = 1;
     }
     if (!build_dense_tables(d)) { destroy_dictionary(d); oom(env); return 0; }
-    int *queue = (int *)malloc((size_t)d->nodes * sizeof(int));
-    if (!queue) { destroy_dictionary(d); oom(env); return 0; }
-    int head = 0, tail = 0;
-    for (int e = d->node[0].edge; e >= 0; e = d->edge[e].next) queue[tail++] = d->edge[e].target;
-    while (head < tail) {
-        int v = queue[head++];
-        for (int e = d->node[v].edge; e >= 0; e = d->edge[e].next) {
-            int child = d->edge[e].target, key = d->edge[e].symbol, f = d->node[v].fail;
-            int target = edge_target(d, f, key);
-            while (f != 0 && target < 0) { f = d->node[f].fail; target = edge_target(d, f, key); }
-            d->node[child].fail = target < 0 ? 0 : target;
-            int failure = d->node[child].fail;
-            d->node[child].output = d->node[failure].terminal >= 0 ? failure : d->node[failure].output;
-            queue[tail++] = child;
-        }
-    }
-    free(queue);
     pthread_mutex_lock(&registry_mutex);
     int live = 0; for (Dictionary *it = registry; it; it = it->next) live++;
     if (live >= 16 || next_handle > (uint64_t)INT64_MAX) {
@@ -230,62 +224,86 @@ JNIEXPORT void JNICALL Java_com_nuvio_tv_livetv_sports_SportsTextNative_nativeDe
     if (free_now) destroy_dictionary(d);
 }
 
-static int is_letter(jchar c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
-static int is_alnum(jchar c) { return is_letter(c) || (c >= '0' && c <= '9'); }
+/* One cleaned-up text being written. */
+typedef struct { uint8_t *out; int n, space, small; } Clean;
 
-/* Byte-for-byte ASCII equivalent of current SportsCatalog.asciiNorm(SportsCatalog.joinInitials(s))
- * into a caller-provided scratch buffer: dotted single letters ("N.E.C.") are joined ("nec"). */
-static inline int normalize_u8(const jchar *input, int length, uint8_t *out) {
-    int n = 1, space = 1;
+/* Adds one character the way SportsCatalog.norm does. Small raised letters are a word of their own. */
+static inline void put(Clean *c, int fold) {
+    int small = (fold & FOLD_SMALL) != 0;
+    if (small != c->small) {
+        c->small = small;
+        if (!c->space) { c->out[c->n++] = ' '; c->space = 1; }
+    }
+    uint8_t to = FOLD_TO(fold);
+    if (to == 0) return; /* an accent: the letter before it and the one after it stay joined */
+    if (to == ' ') {
+        if (!c->space) { c->out[c->n++] = ' '; c->space = 1; }
+    } else if (to == '&') {
+        if (!c->space) c->out[c->n++] = ' ';
+        c->out[c->n++] = 'a'; c->out[c->n++] = 'n'; c->out[c->n++] = 'd'; c->out[c->n++] = ' ';
+        c->space = 1;
+    } else { c->out[c->n++] = to; c->space = 0; }
+}
+
+/* The same text as SportsCatalog.norm(s), dotted single letters ("N.E.C.") joined first ("nec"),
+ * into a caller-provided buffer. Returns its length, or -1 when only the managed code can judge it. */
+static inline int normalize_u8(const jchar *fold, const jchar *input, int length, uint8_t *out) {
+    Clean c = { out, 1, 1, 0 };
     out[0] = ' ';
+    int before = 0; /* the character before, as it was written */
     for (int i = 0; i < length; i++) {
-        if (is_letter(input[i]) && (i == 0 || !is_alnum(input[i - 1]))) {
+        int f = fold[input[i]];
+        /* Nearly everything is a word of two letters or more: straight through. */
+        if (ORDINARY(f) && !c.small && ((before & FOLD_WORD) || (i + 1 < length && (fold[input[i + 1]] & FOLD_WORD)))) {
+            int n = c.n;
+            do {
+                out[n++] = FOLD_TO(f);
+                before = f;
+                if (++i == length) break;
+                f = fold[input[i]];
+            } while (ORDINARY(f));
+            c.n = n;
+            c.space = 0;
+            if (i == length) break;
+        }
+        if (f & FOLD_ASK) return -1;
+        if ((f & FOLD_LETTER) && !(before & FOLD_WORD)) {
             int j = i, last = i, count = 0;
-            while (j < length && is_letter(input[j]) && (j + 1 == length || !is_alnum(input[j + 1]))) {
+            while (j < length && (fold[input[j]] & FOLD_LETTER) && (j + 1 == length || !(fold[input[j + 1]] & FOLD_WORD))) {
                 count++; last = j;
-                if (j + 2 < length && input[j + 1] == '.' && is_letter(input[j + 2])) j += 2; else break;
+                if (j + 2 < length && input[j + 1] == '.' && (fold[input[j + 2]] & FOLD_LETTER)) j += 2; else break;
             }
             if (count >= 2) {
                 for (int k = i; k <= last; k += 2) {
-                    uint8_t l = (uint8_t)input[k];
-                    if (l >= 'A' && l <= 'Z') l = (uint8_t)(l + 32);
-                    out[n++] = l;
+                    if (fold[input[k]] & FOLD_ASK) return -1;
+                    put(&c, fold[input[k]]);
                 }
-                space = 0; i = last; continue;
+                i = last;
+                before = fold[input[last]];
+                continue;
             }
         }
-        /* Anything outside ASCII separates words; narrowing it directly could turn it into a letter. */
-        uint8_t c = input[i] < 128 ? (uint8_t)input[i] : 0;
-        if (c >= 'A' && c <= 'Z') c = (uint8_t)(c + 32);
-        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) { out[n++] = c; space = 0; }
-        else if (c == '&') {
-            if (!space) out[n++] = ' ';
-            out[n++] = 'a'; out[n++] = 'n'; out[n++] = 'd'; out[n++] = ' ';
-            space = 1;
-        } else if (!space) { out[n++] = ' '; space = 1; }
+        put(&c, f);
+        before = f;
     }
-    if (!space || n == 1) out[n++] = ' ';
-    return n;
+    if (!c.space || c.n == 1) out[c.n++] = ' ';
+    return c.n;
 }
 
+/* Whether one of the terms is in a cleaned-up text (which begins and ends with a space) as whole words.
+ * A term can only begin where a word does, so nothing else is tried, and most words are over after a letter or two. */
 static int scan_u8(const Dictionary *d, const uint8_t *text, int length) {
-    int state = 0;
-    for (int p = 0; p < length; p++) {
-        int key = symbol_u8(text[p]);
-        if (key < 0) { state = 0; continue; }
-        int child = edge_target(d, state, key);
-        while (state != 0 && child < 0) { state = d->node[state].fail; child = edge_target(d, state, key); }
-        state = child < 0 ? 0 : child;
-        /* No whole-word match can end inside a word. Avoid walking long suffix
-           output chains at each character of an unbroken, nonmatching title. */
-        int end = p + 1;
-        if (end >= length || text[end] != ' ') continue;
-        int output = d->node[state].terminal >= 0 ? state : d->node[state].output;
-        while (output >= 0) {
-            int term = d->node[output].terminal, start = end - d->length[term];
-            if (start > 0 && text[start - 1] == ' ') return 1;
-            output = d->node[output].output;
+    int word = 1;
+    while (word < length) {
+        int node = 0, p = word;
+        while (p < length) {
+            if (text[p] == ' ' && d->node[node].terminal) return 1;
+            node = edge_target(d, node, symbol_u8(text[p]));
+            if (node < 0) break;
+            p++;
         }
+        while (word < length && text[word] != ' ') word++;
+        word++;
     }
     return 0;
 }
@@ -328,9 +346,6 @@ JNIEXPORT jobjectArray JNICALL Java_com_nuvio_tv_livetv_sports_SportsTextNative_
     if (!text) { oom(env); return NULL; }
     (*env)->GetCharArrayRegion(env, packed, 0, used, text);
     if ((*env)->ExceptionCheck(env)) { free(text); return NULL; }
-    for (int i = 0; i < used; i++) {
-        if (text[i] >= 128) { free(text); invalid(env, "NonASCII input must use the actual Kotlin fallback"); return NULL; }
-    }
 
     size_t cap_t = (size_t)max_title * 4 + 2;
     size_t cap_d = (size_t)max_desc * 4 + 2;
@@ -352,8 +367,9 @@ JNIEXPORT jobjectArray JNICALL Java_com_nuvio_tv_livetv_sports_SportsTextNative_
     Result result[MAX_ROWS]; memset(result, 0, sizeof(result));
     int count = 0, failed = 0, max_out = 0;
     for (int i = 0; i < rows; i++) {
-        int nt_len = normalize_u8(text + start[i], titles[i], nt_buf);
-        int nd_len = normalize_u8(text + start[i] + titles[i], descriptions[i], nd_buf);
+        int nt_len = normalize_u8(d->fold, text + start[i], titles[i], nt_buf);
+        int nd_len = nt_len < 0 ? -1 : normalize_u8(d->fold, text + start[i] + titles[i], descriptions[i], nd_buf);
+        if (nd_len < 0) { result[count++].row = i; continue; } /* handed back without its text */
         if (!scan_u8(d, nt_buf, nt_len) && !scan_u8(d, nd_buf, nd_len)) continue;
         uint8_t *nt_copy = (uint8_t *)malloc((size_t)nt_len);
         uint8_t *nd_copy = (uint8_t *)malloc((size_t)nd_len);
@@ -386,6 +402,7 @@ JNIEXPORT jobjectArray JNICALL Java_com_nuvio_tv_livetv_sports_SportsTextNative_
     jint rows_out[MAX_ROWS];
     for (int i = 0; i < count; i++) {
         rows_out[i] = result[i].row;
+        if (!result[i].title) continue;
         jstring nt = new_ascii_string(env, result[i].title, result[i].title_length, widen);
         if (!nt) { free(widen); free_results(result, count); return NULL; }
         jstring nd = new_ascii_string(env, result[i].description, result[i].description_length, widen);
