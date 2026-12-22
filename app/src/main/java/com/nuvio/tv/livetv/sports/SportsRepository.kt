@@ -1139,6 +1139,7 @@ class SportsRepository @Inject constructor(
             }.getOrDefault(emptySet())
             // A league fetched meanwhile (a league page opened at once, see focusLeague) is newer than its saved copy.
             withContext(Dispatchers.IO) { runCatching { leagueData.update { readSavedScores(first) + it } } }
+            withContext(Dispatchers.IO) { runCatching { loadSpreads() } }
             // Which leagues have a table (a small file): read now so league pages know at once whether to offer one.
             withContext(Dispatchers.IO) { runCatching { loadTableSupport() } }
             withContext(Dispatchers.IO) {
@@ -1623,6 +1624,7 @@ class SportsRepository @Inject constructor(
                 if (line != lastFailLine) { lastFailLine = line; LiveTvLoadReport.add(line) }
             } else if (lastScoreFailureAt.isEmpty()) lastFailLine = null
             saveCompactSeen()
+            saveSpreads()
             rebuildLiveScores()
             // How long a bigger round took and how much of it could be skipped (for the Start-Up Report).
             val took = System.currentTimeMillis() - roundStart
@@ -1872,6 +1874,7 @@ class SportsRepository @Inject constructor(
             }
         }
         saveCompactSeen()
+        saveSpreads()
     }
 
     // ------------------------------------------------------------------ ready-made score files (nuvio-data)
@@ -1915,6 +1918,21 @@ class SportsRepository @Inject constructor(
             compactSeen.forEach { (k, v) -> o.put(k, v) }
             File(dir, "compact_seen.json").writeText(o.toString())
         }
+    }
+
+    private val spreadsFile: File get() = File(dir, "spreads.json")
+    @Volatile private var spreadsSaved: Map<String, SportsSpreads.Line>? = null
+
+    /** The spreads outlive a restart: ESPN no longer has one once its game has started. */
+    private fun saveSpreads() {
+        val lines = SportsSpreads.lines.value
+        if (lines === spreadsSaved) return
+        spreadsSaved = lines
+        sportsCatching { spreadsFile.writeText(SportsSpreads.encode(lines)) }
+    }
+
+    private fun loadSpreads() {
+        if (spreadsFile.exists()) SportsSpreads.load(spreadsFile.readText(), System.currentTimeMillis())
     }
 
     private fun loadCompactSeen() {

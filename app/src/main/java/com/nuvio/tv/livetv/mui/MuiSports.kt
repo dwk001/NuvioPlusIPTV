@@ -579,7 +579,8 @@ internal fun MuiSportsScreen(
                     if (chip != CHIP_MINE) DayPills(vm.repo, day, Modifier.padding(end = SIDE_PANEL_ROOM)) { day = it }
 
                     val d = data
-                    androidx.compose.runtime.CompositionLocalProvider(LocalPlainGameRows provides settings.plainGameRows, LocalBackdropPage provides backdropPage) {
+                    val spreads = if (settings.showSpread) com.nuvio.tv.livetv.sports.SportsSpreads.lines.collectAsStateWithLifecycle().value else emptyMap()
+                    androidx.compose.runtime.CompositionLocalProvider(LocalPlainGameRows provides settings.plainGameRows, LocalBackdropPage provides backdropPage, LocalSpreads provides spreads) {
                     when {
                         d == null -> Note(if (loading) stringResource(R.string.mui_loading_scores) else (problem ?: stringResource(R.string.mui_loading)))
                         chip == CHIP_MINE -> MyRows(vm, d, follows, matches, now, use24h, settings.hideScores, verticalAnimation, onOpen = { event, opener ->
@@ -2097,6 +2098,7 @@ internal fun MuiMatchCard(
         ?: if (ev.state != GameState.LIVE && !midnightFight) startLabel(LocalContext.current, ev, use24h) else null
     val day = remember(ev.startMs, midnightFight, dates) { dates.label(ev.startMs, midnightFight) }
     val tag = remember(channelName) { channelName?.let { shortChannelName(it) } }
+    val spread = LocalSpreads.current.of(ev)
     if (plainRows) {
         val plain = remember(ev, hideScores) {
             if (two) sides.map { side ->
@@ -2112,7 +2114,7 @@ internal fun MuiMatchCard(
         MuiPlainCard(
             header = listOfNotNull(if (reminded) "🔔" else null, league?.name).joinToString(" "),
             status = status, live = ev.state == GameState.LIVE && !playing, sides = plain,
-            footer = listOfNotNull(day, tag, more).joinToString("  "),
+            footer = listOfNotNull(day, spread, tag, more).joinToString("  "),
             modifier = modifier, requester = requester, onLong = onLong, onClick = onClick,
         )
         return
@@ -2168,20 +2170,25 @@ internal fun MuiMatchCard(
                 else if (ev.state == GameState.LIVE) MuiLiveTag(Modifier.align(Alignment.TopStart).padding(ch * 0.07f), pill = true)
                 else if (badge != null) MuiText(badge, size = 12, weight = FontWeight.Bold, color = Color.White, maxLines = 1,
                     modifier = Modifier.align(Alignment.TopStart).padding(ch * 0.07f).clip(RoundedCornerShape(50)).background(Color(0xAD000000)).padding(horizontal = 8.dp, vertical = 2.dp))
-                if (reminded) Icon(Icons.Filled.NotificationsActive, null, tint = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(ch * 0.07f).size(ch * 0.14f))
+                // Across from the time; the bell goes under it.
+                if (spread != null || reminded) Column(Modifier.align(Alignment.TopEnd).padding(ch * 0.07f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (spread != null) MuiText(spread, size = 12, weight = FontWeight.Bold, color = Color.White, maxLines = 1,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0xAD000000)).padding(horizontal = 8.dp, vertical = 2.dp))
+                    if (reminded) Icon(Icons.Filled.NotificationsActive, null, tint = Color.White, modifier = Modifier.size(ch * 0.14f))
+                }
                 if (league != null && imagesReady) GameLeagueBadge(league, rowArtwork.badges, ch, fullArt)
                 if (showImage || (crests && !imagesReady)) Unit
                 else if (crests) {
                     // Both crests: centres at 25% and 75% of the width, 54% down, 52% of the height (over the darker half).
                     // The design's own placement: centres at 50% -/+ (crest spread x 50%) of the width (24% and 76%), 55.5% down.
                     val crest = ch * look.crest.toFloat()
-                    val spread = look.cgap.toFloat() * 0.5f
+                    val apart = look.cgap.toFloat() * 0.5f
                     val shade = look.halo.toFloat()
                     if (fullArt) {
-                        Box(Modifier.align(Alignment.TopStart).offset(x = cw * (0.5f - spread) - crest / 2f, y = ch * 0.555f - crest / 2f)) { MuiTeamLogo(sides[0].team, crest, halo = true, haloAlpha = shade) }
-                        Box(Modifier.align(Alignment.TopStart).offset(x = cw * (0.5f + spread) - crest / 2f, y = ch * 0.555f - crest / 2f)) { MuiTeamLogo(sides[1].team, crest, halo = true, haloAlpha = shade) }
+                        Box(Modifier.align(Alignment.TopStart).offset(x = cw * (0.5f - apart) - crest / 2f, y = ch * 0.555f - crest / 2f)) { MuiTeamLogo(sides[0].team, crest, halo = true, haloAlpha = shade) }
+                        Box(Modifier.align(Alignment.TopStart).offset(x = cw * (0.5f + apart) - crest / 2f, y = ch * 0.555f - crest / 2f)) { MuiTeamLogo(sides[1].team, crest, halo = true, haloAlpha = shade) }
                     } else {
-                        MovingCrests(rowArtwork.logos, sides[0].team, sides[1].team, crest, spread, Modifier.matchParentSize())
+                        MovingCrests(rowArtwork.logos, sides[0].team, sides[1].team, crest, apart, Modifier.matchParentSize())
                     }
                 } else {
                     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp).padding(top = 28.dp), verticalArrangement = Arrangement.Center) {
