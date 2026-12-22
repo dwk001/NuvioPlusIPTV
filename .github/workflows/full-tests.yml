@@ -53,8 +53,8 @@ jobs:
         env:
           CI_USE_DEBUG_SIGNING: 'true'
           JAVA_TOOL_OPTIONS: "-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2"
-          # Empty: every test of every module.
-          ONLY: ''
+          # Only what failed in the full run.
+          ONLY: 'com.nuvio.tv.livetv.data.LiveTvPlaylistStreamingTest'
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'ndk;29.0.14206865' > /dev/null
           tasks=(:app:testFullDebugUnitTest)
