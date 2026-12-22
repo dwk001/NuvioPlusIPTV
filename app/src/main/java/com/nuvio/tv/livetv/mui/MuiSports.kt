@@ -1109,8 +1109,9 @@ private fun Modifier.fadeOffLeft(state: androidx.compose.foundation.lazy.LazyLis
 
 /** Fading arrows in the space left of a row, one to three, for the games off to the left (Left goes back to them). */
 @Composable
-private fun EarlierGamesArrows(count: Int) {
-    val n = count.coerceAtMost(3)
+private fun EarlierGamesArrows(cursor: GameStripCursor) {
+    // Read here, so only the arrows recompose as the cursor leaves the start.
+    val n by remember(cursor) { androidx.compose.runtime.derivedStateOf { cursor.index.coerceIn(0, 3) } }
     if (n <= 0) return
     Box(Modifier.offset(x = -GLOW_ROOM).padding(top = 8.dp).width(GLOW_ROOM).height(CARD_H)) {
         listOf(0.3f, 0.6f, 1f).takeLast(n).forEachIndexed { k, a ->
@@ -1870,7 +1871,7 @@ private fun MyRows(
                                 else { cursor.index = start; cursor.id = row.events[start].id; true }
                             }.onFocusChanged { rowFocused = it.hasFocus; if (it.hasFocus) browsed = true },
                             hideEarlier = true, onFocused = { spotId.value = it.id }, onHold = onHold, onOpen = onOpen)
-                        EarlierGamesArrows(cursor.index)
+                        EarlierGamesArrows(cursor)
                     }
                 } else {
                 Box(Modifier.fillMaxWidth()) {

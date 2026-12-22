@@ -12,7 +12,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -20,6 +19,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer as drawRecorded
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -28,6 +29,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
@@ -57,6 +59,11 @@ internal class GameStripCursor(initial: Int, var id: String? = null) {
             restore = { GameStripCursor(it[0] as Int, (it[1] as String).ifEmpty { null }) },
         )
     }
+}
+
+/** A card's picture, recorded once and replayed on every later frame. */
+private class CardPicture(val layer: GraphicsLayer) {
+    var stamp: Any? = null
 }
 
 /** Everything one card shows, worked out without composing anything. */
@@ -103,16 +110,18 @@ internal fun MuiGameStrip(
     val raised = Mui.Raised
     val dim = Mui.Dim
     val white = Mui.Text
-    val bell = rememberVectorPainter(Icons.Filled.NotificationsActive)
+    // A vector painter is a small composition of its own: only rows with a reminder need one.
+    val bell = if (events.any { it.id in reminders }) rememberVectorPainter(Icons.Filled.NotificationsActive) else null
     val playingText = androidx.compose.ui.res.stringResource(com.nuvio.tv.R.string.iptv_sports_playing_badge)
     var focused by remember { mutableStateOf(false) }
     // The cursor stays on its game when the list changes under it.
+    // The cursor is only read while drawing and in effects, so a press never recomposes the row.
     remember(events, cursor) {
-        val i = events.indexOfFirst { it.id == cursor.id }
-        if (i >= 0) cursor.index = i else cursor.id = events[cursor.index.coerceIn(0, events.lastIndex)].id
+        androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+            val i = events.indexOfFirst { it.id == cursor.id }
+            if (i >= 0) cursor.index = i else cursor.id = events[cursor.index.coerceIn(0, events.lastIndex)].id
+        }
     }
-    val at = cursor.index.coerceIn(0, events.lastIndex)
-    val selected = events[at]
 
     val cardW = with(density) { CARD_W.toPx() }
     val maxArtH = with(density) { CARD_H.toPx() }
@@ -137,8 +146,8 @@ internal fun MuiGameStrip(
     val captionH = with(density) { text("Ag", 16, white, cardW, strong = true).size.height.toDp() }
     val captionBlock = 8.dp + captionH + 4.dp + 20.dp
 
-    fun cardAt(i: Int): StripCard {
-        val ev = events[i]
+    val cards = remember(events, matches, reminders, playingId, hideScores, use24h, dates) { HashMap<String, StripCard>() }
+    fun makeCard(ev: SportsEvent): StripCard {
         val league = SportsCatalog.league(ev.leagueId)
         val sport = league?.sport ?: Sport.OTHER
         val sides = ev.ordered(sport)
@@ -160,6 +169,16 @@ internal fun MuiGameStrip(
             reminded = ev.id in reminders,
             playing = ev.id == playingId,
         )
+    }
+    fun cardAt(i: Int): StripCard = events[i].let { ev -> cards.getOrPut(ev.id) { makeCard(ev) } }
+
+    val graphics = LocalGraphicsContext.current
+    val recorded = remember(graphics) { HashMap<String, CardPicture>() }
+    DisposableEffect(graphics) {
+        onDispose {
+            recorded.values.forEach { graphics.releaseGraphicsLayer(it.layer) }
+            recorded.clear()
+        }
     }
 
     // Pictures for the cards on screen and one beyond. Drawing only ever looks them up.
@@ -254,7 +273,10 @@ internal fun MuiGameStrip(
     }
 
     val latestFocused by rememberUpdatedState(onFocused)
-    LaunchedEffect(focused, selected.id) { if (focused) latestFocused(selected) }
+    LaunchedEffect(events) {
+        snapshotFlow { if (focused) events[cursor.index.coerceIn(0, events.lastIndex)] else null }
+            .collect { if (it != null) latestFocused(it) }
+    }
 
     val corner = with(density) { CARD_R.toPx() }
 
@@ -302,7 +324,7 @@ internal fun MuiGameStrip(
         val official = officialLeagueColor(league)
         val c1 = if (card.crests) paintOf(card.sides[0].team) else official
         val c2 = if (card.crests) paintOf(card.sides[1].team) else companion(official)
-        drawRect(raised, size = Size(cardW, h))
+        drawRect(raised)
         val poster = if (SportsPosters.wants(card.ev, league)) SportsPosters.peek(card.ev) else null
         val url = poster?.cardImage
         val picture = url?.let { pictures[it] }
@@ -319,7 +341,6 @@ internal fun MuiGameStrip(
         } else if (card.crests) {
             // The design's own layers, in card coordinates.
             val art = matchPalette(style, c1, c2)
-            drawContext.size = Size(cardW, h)
             art.layers.forEach { layer ->
                 if (layer is Layer.Ghost) {
                     val team = card.sides[if (layer.left) 0 else 1].team
@@ -360,7 +381,7 @@ internal fun MuiGameStrip(
         if (card.playing) chip(playingText, accent, onAccent, inset, inset, px8, px2)
         else if (card.ev.state == GameState.LIVE) chip("LIVE", Color(0xAD000000), Color(0xFFE0262D), inset, inset, 9.dp.toPx(), px2)
         else if (card.badge != null) chip(card.badge, Color(0xAD000000), Color.White, inset, inset, px8, px2)
-        if (card.reminded) {
+        if (card.reminded && bell != null) {
             val side = h * 0.14f
             translate(cardW - inset - side, inset) { with(bell) { draw(Size(side, side), colorFilter = ColorFilter.tint(Color.White)) } }
         }
@@ -401,6 +422,24 @@ internal fun MuiGameStrip(
                 y += line.size.height
             }
         }
+    }
+
+    /** The pictures and colours a card is drawn from, so one arriving redraws only the cards that use it. */
+    fun artOf(card: StripCard): List<Any?> {
+        val found = ArrayList<Any?>(8)
+        if (card.crests) for (side in card.sides) {
+            val team = side.team
+            val url = logoUrl(team)?.takeIf { it.isNotBlank() }
+            found += url
+            found += paintOf(team)
+            if (url != null) {
+                found += crestImages[url] ?: artwork.logos.get(url, crestPx)?.takeUnless { it.isRecycled }
+                found += shadows[url] ?: CrestMasks.peekShadow(url)
+            }
+            found += team.logo?.takeIf { it.isNotBlank() }?.let { CrestMasks.peekGhost(team, it) }
+        }
+        if (SportsPosters.wants(card.ev, card.league)) found += SportsPosters.peek(card.ev)?.cardImage?.let { pictures[it] }
+        return found
     }
 
     fun DrawScope.focusFrame(h: Float) {
@@ -476,13 +515,18 @@ internal fun MuiGameStrip(
                 var x = room + (first - current) * (cardW + gap)
                 while (x < canvasWidth && i <= events.lastIndex) {
                     val card = cardAt(i)
+                    // Recorded again only when what the card shows changes, or a picture arrives.
+                    val picture = recorded.getOrPut(card.ev.id) { CardPicture(graphics.createGraphicsLayer()) }
+                    val badge = card.league?.let { knownLeagueBadge(it.id) }?.let { artwork.badges.slot(it, markPx).image }
+                    val stamp = listOf(card, h, style, accent, raised, badge, artOf(card))
+                    if (picture.stamp != stamp) {
+                        picture.stamp = stamp
+                        picture.layer.record(size = IntSize(cardW.roundToInt(), h.roundToInt())) { art(card, h) }
+                        picture.layer.setRoundRectOutline(cornerRadius = corner)
+                        picture.layer.clip = true
+                    }
                     translate(x, top) {
-                        val outline = Path().apply { addRoundRect(RoundRect(0f, 0f, cardW, h, CornerRadius(corner))) }
-                        clipPath(outline) {
-                            val whole = drawContext.size
-                            art(card, h)
-                            drawContext.size = whole
-                        }
+                        drawRecorded(picture.layer)
                         if (focused && i == current) focusFrame(h)
                         below(card, h)
                     }
