@@ -217,7 +217,7 @@ internal fun MuiSportsScreen(
     val returnEvent = remember { SportsLaunch.takeFocusEvent()?.also { ReturnCard.id = it } }
     val returnReplay = remember { SportsLaunch.takeLastReplay()?.takeIf { returnEvent != null } }
     val events by vm.events.collectAsStateWithLifecycle()
-    val known by vm.known.collectAsStateWithLifecycle()
+    val knownNow by vm.known.collectAsStateWithLifecycle()
     val matches by vm.matches.collectAsStateWithLifecycle()
     val follows by vm.follows.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -226,6 +226,8 @@ internal fun MuiSportsScreen(
     val loading by vm.loading.collectAsStateWithLifecycle()
     val problem by vm.problem.collectAsStateWithLifecycle()
     val raw by vm.pageData.collectAsStateWithLifecycle()
+    val lastShown = remember { LastShown() }
+    val known = if (raw == null && knownNow.isEmpty()) lastShown.known else knownNow
 
     // The past days (back to DAYS_BACK) can be picked too, as in the classic look.
     var day by rememberSaveable { mutableIntStateOf(0) }
@@ -268,6 +270,12 @@ internal fun MuiSportsScreen(
     val profile by vm.profile.collectAsStateWithLifecycle()
     // The view model keeps a few prepared pages; use this one, for this profile.
     val data = sportsPageFor(query, raw?.takeIf { it.profile == profile }?.let { it.pages[query] ?: it.current })
+        ?: if (raw == null) lastShown.page?.takeIf { it.query == query && lastShown.profile == profile } else null
+    androidx.compose.runtime.SideEffect {
+        lastShown.known = known
+        lastShown.page = data
+        lastShown.profile = profile
+    }
 
     DisposableEffect(Unit) {
         vm.repo.setViewing(true)
@@ -2405,6 +2413,16 @@ internal fun MatchCardLeagueMark(
     } else {
         MuiText(league.short, size = 13, weight = FontWeight.Black, modifier = modifier)
     }
+}
+
+/**
+ * The page as it was last on screen. Its lists are let go of a few seconds after the app is left, and made again on the
+ * way back; until they are, the page stays as it was instead of dropping to "Loading" and losing the highlight.
+ */
+private class LastShown {
+    var known: List<SportsEvent> = emptyList()
+    var page: com.nuvio.tv.livetv.sports.SportsPageData? = null
+    var profile: Any? = null
 }
 
 /** The game whose card had the highlight when a video was opened from Sports; the card gets it back when Sports returns. */
