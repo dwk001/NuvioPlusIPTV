@@ -130,6 +130,7 @@ import com.nuvio.tv.livetv.data.BackgroundWork
 import com.nuvio.tv.core.image.PlaybackDecodeGate
 import kotlinx.coroutines.ensureActive
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -174,6 +175,7 @@ import java.util.Locale
 import java.util.TimeZone
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.drawLayer as drawRecorded
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.unit.IntSize
 
