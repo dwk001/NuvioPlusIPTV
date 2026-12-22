@@ -86,6 +86,7 @@ internal fun rememberSpotlightTable(
     return androidx.compose.runtime.key(league.id) {
         produceState<Standings?>(null, vm) {
             if (vm.repo.mayHaveTable(league)) {
+                com.nuvio.tv.RemoteMotion.awaitIdle()
                 value = runCatching { vm.repo.standings(league.id) }.getOrNull()
             }
         }.value

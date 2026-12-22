@@ -2134,6 +2134,7 @@ private fun MuiTables(
     // Done (true) once the answer is in: a league with no table then says so, instead of "Loading" for ever.
     val st by produceState<Pair<Boolean, Standings?>>(false to null, current) {
         value = false to null
+        com.nuvio.tv.RemoteMotion.awaitIdle()
         value = true to runCatching { vm.repo.standings(current) }.getOrNull()
     }
     MuiText(league?.name ?: "", size = 20, weight = FontWeight.Bold, modifier = Modifier.padding(bottom = 8.dp))
