@@ -127,6 +127,17 @@ internal class SportsFeeds(
             .read(if (videos) JsonSkim.SUMMARY_WITH_VIDEOS else JsonSkim.SUMMARY)
     }
 
+    /** What the bookmakers gave for a game, before it and at its start; null when ESPN has nothing on it. */
+    fun gameOdds(league: League, espnId: String): JSONObject? {
+        val path = league.espnPath?.takeIf { league.kind == LeagueKind.TEAMS && !OtherFeeds.handles(it) } ?: return null
+        val address = "$ESPN_CORE${path.substringBefore('/')}/leagues/${path.substringAfter('/')}/events/$espnId/competitions/$espnId/odds"
+        return try {
+            reply(address).read(JsonSkim.GAME_ODDS)
+        } catch (e: java.io.IOException) {
+            if (e.message == "HTTP 404") null else throw e
+        }
+    }
+
     /** A league table (ESPN's standings address, see [Standings.espnUrl]). */
     fun standingsRaw(url: String): SportsReply {
         // HockeyTech and Minor League Baseball: their own tables, in ESPN's shape.
@@ -397,6 +408,7 @@ internal class SportsFeeds(
 
     companion object {
         private const val ESPN = "https://site.api.espn.com/apis/site/v2/sports/"
+        private const val ESPN_CORE = "https://sports.core.api.espn.com/v2/sports/"
         const val DATA_URL = "https://raw.githubusercontent.com/homelessbrian/nuvio-data/main/"
         const val WRESTLING_URL = DATA_URL + "wrestling.json"
         /** An event with a date only counts as over this long after that day began (the day and a late night). */

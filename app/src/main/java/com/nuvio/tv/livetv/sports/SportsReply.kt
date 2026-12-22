@@ -129,13 +129,26 @@ internal class JsonSkim(skip: Set<String>, known: Set<String>, inside: Map<Strin
     }
 
     companion object {
-        /** A bookmaker's odds, for [SportsSpreads]: the spread alone. */
+        /** A bookmaker's odds on a scoreboard, for [SportsSpreads.read]: the spread alone, and what it opened at. */
         val ODDS = JsonSkim(
             skip = setOf(
-                "provider", "overUnder", "overOdds", "underOdds", "homeTeamOdds", "awayTeamOdds", "drawOdds", "moneyline", "pointSpread",
+                "provider", "overUnder", "overOdds", "underOdds", "homeTeamOdds", "awayTeamOdds", "drawOdds", "moneyline",
                 "total", "open", "current", "link", "links", "header", "footer",
             ),
-            known = setOf("details", "spread")
+            known = setOf("details", "spread", "pointSpread"),
+            inside = mapOf("pointSpread" to JsonSkim(skip = setOf("away", "close", "current", "odds", "link"), known = setOf("home", "open", "line")))
+        )
+
+        /** Every book's odds for one game, for [SportsSpreads.readClosing]. */
+        val GAME_ODDS = JsonSkim(
+            skip = setOf(
+                "\$ref", "links", "team", "moneyLine", "total", "over", "under", "overUnder", "overOdds", "underOdds", "drawOdds",
+                "propBets", "bettingOdds", "spreadOdds", "fraction", "decimal",
+            ),
+            known = setOf(
+                "items", "provider", "name", "details", "spread", "homeTeamOdds", "awayTeamOdds", "open", "close", "current",
+                "pointSpread", "american", "alternateDisplayValue", "displayValue", "id", "priority", "favorite", "underdog",
+            )
         )
 
         /** For [SportsFeeds.parseScoreboard]. */

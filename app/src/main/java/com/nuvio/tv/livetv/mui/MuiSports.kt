@@ -579,7 +579,7 @@ internal fun MuiSportsScreen(
                     if (chip != CHIP_MINE) DayPills(vm.repo, day, Modifier.padding(end = SIDE_PANEL_ROOM)) { day = it }
 
                     val d = data
-                    val spreads = if (settings.showSpread) com.nuvio.tv.livetv.sports.SportsSpreads.lines.collectAsStateWithLifecycle().value else emptyMap()
+                    val spreads = if (settings.showSpread) com.nuvio.tv.livetv.sports.SportsSpreads.lines.collectAsStateWithLifecycle().value else null
                     androidx.compose.runtime.CompositionLocalProvider(LocalPlainGameRows provides settings.plainGameRows, LocalBackdropPage provides backdropPage, LocalSpreads provides spreads) {
                     when {
                         d == null -> Note(if (loading) stringResource(R.string.mui_loading_scores) else (problem ?: stringResource(R.string.mui_loading)))
@@ -2098,7 +2098,7 @@ internal fun MuiMatchCard(
         ?: if (ev.state != GameState.LIVE && !midnightFight) startLabel(LocalContext.current, ev, use24h) else null
     val day = remember(ev.startMs, midnightFight, dates) { dates.label(ev.startMs, midnightFight) }
     val tag = remember(channelName) { channelName?.let { shortChannelName(it) } }
-    val spread = LocalSpreads.current.of(ev)
+    val spread = rememberSpread(ev, hideScores)
     if (plainRows) {
         val plain = remember(ev, hideScores) {
             if (two) sides.map { side ->
@@ -2114,7 +2114,7 @@ internal fun MuiMatchCard(
         MuiPlainCard(
             header = listOfNotNull(if (reminded) "🔔" else null, league?.name).joinToString(" "),
             status = status, live = ev.state == GameState.LIVE && !playing, sides = plain,
-            footer = listOfNotNull(day, spread, tag, more).joinToString("  "),
+            footer = listOfNotNull(day, spread?.short, tag, more).joinToString("  "),
             modifier = modifier, requester = requester, onLong = onLong, onClick = onClick,
         )
         return
@@ -2172,7 +2172,7 @@ internal fun MuiMatchCard(
                     modifier = Modifier.align(Alignment.TopStart).padding(ch * 0.07f).clip(RoundedCornerShape(50)).background(Color(0xAD000000)).padding(horizontal = 8.dp, vertical = 2.dp))
                 // Across from the time; the bell goes under it.
                 if (spread != null || reminded) Column(Modifier.align(Alignment.TopEnd).padding(ch * 0.07f), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (spread != null) MuiText(spread, size = 12, weight = FontWeight.Bold, color = Color.White, maxLines = 1,
+                    if (spread != null) MuiText(spread.short, size = 12, weight = FontWeight.Bold, color = spread.color, maxLines = 1,
                         modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0xAD000000)).padding(horizontal = 8.dp, vertical = 2.dp))
                     if (reminded) Icon(Icons.Filled.NotificationsActive, null, tint = Color.White, modifier = Modifier.size(ch * 0.14f))
                 }
