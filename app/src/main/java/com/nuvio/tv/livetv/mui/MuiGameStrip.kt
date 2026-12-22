@@ -64,6 +64,42 @@ internal class GameStripCursor(initial: Int, var id: String? = null) {
 /** A card's picture, recorded once and replayed on every later frame. */
 private class CardPicture(val layer: GraphicsLayer) {
     var stamp: Any? = null
+    /** What [artOf] found, and the arrivals it was worked out from. */
+    var art: List<Any?> = emptyList()
+    var artAt = -1
+}
+
+/**
+ * Counts the pictures and colours that have come in. Every press draws the row anyway, and picks up whatever is
+ * there, so an arrival asks for a frame of its own only once the highlight has rested, one for all of them.
+ */
+private class Arrivals {
+    var count = 0
+        private set
+    val shown = mutableIntStateOf(0)
+    private val news = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
+
+    fun add() {
+        count++
+        news.trySend(Unit)
+    }
+
+    suspend fun publish() {
+        for (one in news) {
+            delay(32)
+            while (true) {
+                val left = com.nuvio.tv.RemoteMotion.pressedAt + REST_MS - android.os.SystemClock.uptimeMillis()
+                if (left <= 0L) break
+                delay(left)
+            }
+            com.nuvio.tv.RemoteMotion.awaitIdle()
+            shown.intValue = count
+        }
+    }
+
+    private companion object {
+        const val REST_MS = 220L
+    }
 }
 
 /** Everything one card shows, worked out without composing anything. */
@@ -182,7 +218,10 @@ internal fun MuiGameStrip(
     }
 
     // Pictures for the cards on screen and one beyond. Drawing only ever looks them up.
-    var arrived by remember { mutableIntStateOf(0) }
+    val arrivals = remember { Arrivals() }
+    LaunchedEffect(arrivals) { arrivals.publish() }
+    // Pictures that could not be had: not asked for again on every press.
+    val missing = remember(SportsLogoResolver.generation) { HashSet<String>() }
     val crestImages = remember { HashMap<String, ImageBitmap>() }
     val shadows = remember { HashMap<String, ImageBitmap>() }
     val pictures = remember { HashMap<String, ImageBitmap>() }
@@ -199,7 +238,11 @@ internal fun MuiGameStrip(
                 val sport = league?.sport ?: Sport.OTHER
                 val sides = ev.ordered(sport)
                 if (league != null) knownLeagueBadge(league.id)?.let { url ->
-                    artwork.badges.slot(url, markPx).loadBadge(ctx, url, markPx)
+                    val slot = artwork.badges.slot(url, markPx)
+                    if (slot.image == null) {
+                        slot.loadBadge(ctx, url, markPx)
+                        if (slot.image != null) arrivals.add()
+                    }
                 }
                 if (sides.size == 2 && sport != Sport.TENNIS) {
                     for (side in sides) {
@@ -215,21 +258,24 @@ internal fun MuiGameStrip(
                             if (bitmap != null) {
                                 artwork.logos.put(url, crestPx, bitmap)
                                 crestImages[url] = bitmap.asImageBitmap()
-                                arrived++
+                                arrivals.add()
                             }
                         }
                         if (url !in shadows) {
                             val shadow = CrestMasks.peekShadow(url)
                                 ?: runCatching { CrestMasks.shadowStored(ctx, url) ?: CrestMasks.shadow(ctx, url) }.getOrNull()
-                            if (shadow != null) { shadows[url] = shadow.asImageBitmap(); arrived++ }
+                            if (shadow != null) { shadows[url] = shadow.asImageBitmap(); arrivals.add() }
                         }
                     }
                 }
                 if (CardStyles.hasGhost(style) && sides.size == 2 && sport != Sport.TENNIS) {
                     for (side in sides) {
                         val url = side.team.logo?.takeIf { it.isNotBlank() } ?: continue
-                        if (CrestMasks.peekGhost(side.team, url) == null &&
-                            runCatching { CrestMasks.ghost(ctx, side.team, url) }.getOrNull() != null) arrived++
+                        val key = "ghost|${side.team.key}|$url"
+                        if (key in missing || CrestMasks.peekGhost(side.team, url) != null) continue
+                        val ghost = runCatching { CrestMasks.ghost(ctx, side.team, url) }
+                        if (ghost.getOrNull() != null) arrivals.add()
+                        else if (ghost.exceptionOrNull() !is kotlinx.coroutines.CancellationException) missing += key
                     }
                 }
                 if (SportsPosters.wants(ev, league)) {
@@ -237,7 +283,7 @@ internal fun MuiGameStrip(
                     val url = art?.cardImage
                     if (url != null && url !in pictures) {
                         val image = runCatching { loader.execute(artRequest(ctx, url, 640, 360)).image }.getOrNull()
-                        (image as? coil3.BitmapImage)?.bitmap?.let { pictures[url] = it.asImageBitmap(); arrived++ }
+                        (image as? coil3.BitmapImage)?.bitmap?.let { pictures[url] = it.asImageBitmap(); arrivals.add() }
                     }
                 }
             }
@@ -255,11 +301,11 @@ internal fun MuiGameStrip(
                     val team = side.team
                     if (SportsLogoResolver.peek(team) == null && team.key !in logoUrls) {
                         runCatching { SportsLogoResolver.resolve(ctx, team)?.url }.getOrNull()
-                            ?.let { logoUrls[team.key] = it; arrived++ }
+                            ?.let { logoUrls[team.key] = it; arrivals.add() }
                     }
                     val url = logoUrl(team)?.takeIf { it.isNotBlank() } ?: continue
                     if (measuredTeamColor(team.name) == null && teamCardColor(TeamColors.paint(team)) == null &&
-                        MuiLogoColors.peek(url) == null && MuiLogoColors.dominant(url) != null) arrived++
+                        MuiLogoColors.peek(url) == null && MuiLogoColors.dominant(url) != null) arrivals.add()
                 }
             }
         }
@@ -427,6 +473,7 @@ internal fun MuiGameStrip(
     /** The pictures and colours a card is drawn from, so one arriving redraws only the cards that use it. */
     fun artOf(card: StripCard): List<Any?> {
         val found = ArrayList<Any?>(8)
+        found += card.league?.let { knownLeagueBadge(it.id) }?.let { artwork.badges.slot(it, markPx).image }
         if (card.crests) for (side in card.sides) {
             val team = side.team
             val url = logoUrl(team)?.takeIf { it.isNotBlank() }
@@ -509,7 +556,7 @@ internal fun MuiGameStrip(
         onClick = { onOpen(events[cursor.index.coerceIn(0, events.lastIndex)], requester) },
     ) {
         Box(Modifier.fillMaxWidth().height(8.dp + CARD_H + captionBlock + 8.dp).drawBehind {
-            arrived // Draw again when a picture or colour arrives.
+            arrivals.shown.intValue // Draw again when pictures or colours have arrived.
             val top = 8.dp.toPx()
             val h = (size.height - top - 8.dp.toPx() - captionBlock.toPx()).coerceIn(1f, maxArtH)
             val current = cursor.index.coerceIn(0, events.lastIndex)
@@ -523,14 +570,20 @@ internal fun MuiGameStrip(
                     val card = cardAt(i)
                     // Recorded again only when what the card shows changes, or a picture arrives.
                     val picture = recorded.getOrPut(card.ev.id) { CardPicture(graphics.createGraphicsLayer()) }
-                    val badge = card.league?.let { knownLeagueBadge(it.id) }?.let { artwork.badges.slot(it, markPx).image }
-                    val stamp = listOf(card, h, style, accent, raised, badge, artOf(card))
-                    if (picture.stamp != stamp) {
-                        picture.stamp = stamp
-                        // A plain density: handing the layer this scope as its density makes it ask itself forever.
-                        picture.layer.record(density, layoutDirection, IntSize(cardW.roundToInt(), h.roundToInt())) { art(card, h) }
-                        picture.layer.setRoundRectOutline(cornerRadius = corner)
-                        picture.layer.clip = true
+                    // Not observed: arrivals above say when to draw again.
+                    androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+                        if (picture.artAt != arrivals.count) {
+                            picture.artAt = arrivals.count
+                            picture.art = artOf(card)
+                        }
+                        val stamp = listOf(card, h, style, accent, raised, picture.art)
+                        if (picture.stamp != stamp) {
+                            picture.stamp = stamp
+                            // A plain density: handing the layer this scope as its density makes it ask itself forever.
+                            picture.layer.record(density, layoutDirection, IntSize(cardW.roundToInt(), h.roundToInt())) { art(card, h) }
+                            picture.layer.setRoundRectOutline(cornerRadius = corner)
+                            picture.layer.clip = true
+                        }
                     }
                     translate(x, top) {
                         drawRecorded(picture.layer)

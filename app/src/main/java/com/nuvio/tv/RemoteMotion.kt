@@ -34,6 +34,10 @@ internal object RemoteMotion {
         constrained = lowRam
     }
 
+    /** When a direction key was last pressed (uptime). */
+    var pressedAt = 0L
+        private set
+
     private val keys = BurstDetector()
     private val main by lazy { Handler(Looper.getMainLooper()) }
     private val rapid = mutableStateOf(false)
@@ -46,6 +50,7 @@ internal object RemoteMotion {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> false
             else -> return
         }
+        pressedAt = android.os.SystemClock.uptimeMillis()
         if (keys.press(horizontal, event.eventTime, event.repeatCount) || rapid.value) {
             rapid.value = true
             main.removeCallbacks(end)
