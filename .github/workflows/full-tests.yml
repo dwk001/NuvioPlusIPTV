@@ -55,12 +55,12 @@ jobs:
           CI_USE_DEBUG_SIGNING: 'true'
           JAVA_TOOL_OPTIONS: "-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2"
           # Empty: every test of every module.
-          ONLY: 'com.nuvio.tv.livetv.mui.* com.nuvio.tv.livetv.sports.*'
+          ONLY: ''
         run: |
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'ndk;29.0.14206865' > /dev/null
           tasks=(:app:testFullDebugUnitTest)
           for suite in $ONLY; do tasks+=(--tests "$suite"); done
-          if [[ -z "${ONLY//[[:space:]]/}" ]]; then tasks+=(:vpn-core:test :vpn-android:testDebugUnitTest); fi
+          if [[ -z "${ONLY//[[:space:]]/}" ]]; then tasks+=(:vpn-core:check :vpn-android:testDebugUnitTest); fi
           # Failing tests do not fail this command. A download that is refused does, so it is tried again.
           for try in 1 2 3; do
             bash gradlew -I "$RUNNER_TEMP/tests.init.gradle.kts" --continue --max-workers=3 "${tasks[@]}" && exit 0
