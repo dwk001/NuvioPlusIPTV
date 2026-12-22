@@ -527,7 +527,8 @@ internal fun MuiGameStrip(
                     val stamp = listOf(card, h, style, accent, raised, badge, artOf(card))
                     if (picture.stamp != stamp) {
                         picture.stamp = stamp
-                        picture.layer.record(size = IntSize(cardW.roundToInt(), h.roundToInt())) { art(card, h) }
+                        // A plain density: handing the layer this scope as its density makes it ask itself forever.
+                        picture.layer.record(density, layoutDirection, IntSize(cardW.roundToInt(), h.roundToInt())) { art(card, h) }
                         picture.layer.setRoundRectOutline(cornerRadius = corner)
                         picture.layer.clip = true
                     }
