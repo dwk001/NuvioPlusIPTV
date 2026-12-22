@@ -21,6 +21,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -119,7 +120,10 @@ internal fun MuiSportsSidePanel(
             return@Column
         }
         // ---- boards 35 / 36: the highlighted game. The content fades from one game to the next, not a hard swap.
-        androidx.compose.animation.Crossfade(targetState = highlighted, animationSpec = androidx.compose.animation.core.tween(180), label = "mspPanel") { shown ->
+        // With animations off on the TV no fade can show, so the panel is updated in place instead of built again.
+        val still = rememberCoroutineScope().coroutineContext[androidx.compose.ui.MotionDurationScale]?.scaleFactor == 0f
+        if (still) PanelHighlight(vm, highlighted, matches, follows, now, use24h, hideScores)
+        else androidx.compose.animation.Crossfade(targetState = highlighted, animationSpec = androidx.compose.animation.core.tween(180), label = "mspPanel") { shown ->
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 PanelHighlight(vm, shown, matches, follows, now, use24h, hideScores)
             }

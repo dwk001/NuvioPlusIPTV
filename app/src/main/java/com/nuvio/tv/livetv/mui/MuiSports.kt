@@ -1246,7 +1246,7 @@ private fun Sections(
         stringResource(R.string.mui_finished) to keep(s.finished),
     ).filter { it.second.isNotEmpty() }
     val circles = d.allSport == Sport.FOOTBALL.name
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val listState = rememberSportsColumnState()
     val headerCount = if (leagueObj != null || (circles && d.sportLeagues.isNotEmpty())) 1 else 0
     val plainRows = LocalPlainGameRows.current
     val artwork = rememberSportsArtwork(listState, groups to plainRows, headerCount) { index, positions ->
@@ -1598,6 +1598,13 @@ private fun Modifier.landingGroup(key: String): Modifier {
     return trackSportsRow(key).focusRequester(target).focusGroup()
 }
 
+/** The rows above and below the screen stay ready, so moving up or down shows a finished row instead of building one. */
+@Composable
+private fun rememberSportsColumnState(): LazyListState {
+    val window = remember { androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 1f, behindFraction = 1f) }
+    return rememberLazyListState(cacheWindow = window)
+}
+
 /** Home's focus-driven vertical scrolling, with the measured heading as the anchor.
  * Card positions vary with the title, result pill and font size. A second scroll
  * from onFocusChanged would race this one and leave the previous row peeking in.
@@ -1723,7 +1730,7 @@ private fun MyRows(
         SportsRows.rowKeys(follows).filter { it.startsWith("l:") }.mapNotNull { SportsCatalog.league(it.drop(2)) }
     }
     val reminders = remember(follows) { follows.reminders.mapTo(HashSet()) { it.eventId } }
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val listState = rememberSportsColumnState()
     val hasGames = page != null && (page.heroes.isNotEmpty() || page.rows.isNotEmpty())
     val plainRows = LocalPlainGameRows.current
     val artwork = rememberSportsArtwork(listState, page to plainRows, now / 60_000L) { index, positions ->

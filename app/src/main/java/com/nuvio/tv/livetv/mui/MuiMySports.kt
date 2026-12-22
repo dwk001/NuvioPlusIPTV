@@ -17,9 +17,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -70,11 +74,26 @@ internal fun MuiMySpotlight(
     modifier: Modifier = Modifier,
 ) {
     val league = SportsCatalog.league(ev.leagueId)
-    val table = rememberSpotlightTable(vm, league, hideScores)
+    // The table follows the card a couple of frames later: both at once is more than one frame can hold.
+    val tableOf = followInFrames(ev, 4)
+    val table = rememberSpotlightTable(vm, SportsCatalog.league(tableOf.leagueId), hideScores)
     Row(modifier.fillMaxWidth().height(SPOTLIGHT_H), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-        SpotlightCard(vm, ev, league, matches[ev.id].orEmpty(), now, use24h, hideScores, Modifier.weight(1f).fillMaxHeight())
-        table?.let { SpotlightTable(ev, it, follows, Modifier.width(360.dp).fillMaxHeight()) }
+        SpotlightCard(vm, ev, league, matches, now, use24h, hideScores, Modifier.weight(1f).fillMaxHeight())
+        table?.let { SpotlightTable(tableOf, it, follows, Modifier.width(360.dp).fillMaxHeight()) }
     }
+}
+
+/** [ev] itself while it stays the same game; a different game [frames] frames after it was chosen. */
+@Composable
+private fun followInFrames(ev: SportsEvent, frames: Int): SportsEvent {
+    var shown by remember { mutableStateOf(ev) }
+    LaunchedEffect(ev.id) {
+        if (shown.id != ev.id) {
+            repeat(frames) { withFrameNanos { } }
+            shown = ev
+        }
+    }
+    return if (shown.id == ev.id) ev else shown
 }
 
 /** A new league starts with an empty table. Never pair its artwork with the previous standings. */
@@ -95,17 +114,16 @@ internal fun rememberSpotlightTable(
 
 @Composable
 private fun SpotlightCard(
-    vm: SportsViewModel, ev: SportsEvent, league: com.nuvio.tv.livetv.sports.League?, channels: List<ChannelMatch>,
+    vm: SportsViewModel, ev: SportsEvent, league: com.nuvio.tv.livetv.sports.League?, matches: Map<String, List<ChannelMatch>>,
     now: Long, use24h: Boolean, hideScores: Boolean, modifier: Modifier,
 ) {
-    val ctx = LocalContext.current
     val sport = league?.sport ?: Sport.OTHER
     val sides = ev.ordered(sport)
     val two = sides.size == 2 && sport != Sport.TENNIS
     val c1 = if (two) rememberTeamPaint(sides[0].team) else officialLeagueColor(league)
     val c2 = if (two) rememberTeamPaint(sides[1].team) else companion(officialLeagueColor(league))
-    // Scorers: the scoring plays of the game the highlight settled on.
-    val plays = rememberScoringPlays(ev, hideScores, vm)
+    // The words come two frames after the crests and the score, so neither frame runs late.
+    val detailsOf = followInFrames(ev, 2)
     // One line across: both crests and the score on the left, the game's details beside them.
     Row(
         modifier.clip(RoundedCornerShape(20.dp)).sportsGradient(c1, c2).padding(horizontal = 24.dp, vertical = 14.dp),
@@ -119,28 +137,42 @@ private fun SpotlightCard(
                 MuiTeamLogo(sides[1].team, 66.dp)
             }
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                val status = when (ev.state) {
-                    GameState.LIVE -> listOf(stringResource(R.string.mpb_live).uppercase(Locale.getDefault()), ev.status).filter { !it.isNullOrBlank() }.joinToString(" · ")
-                    GameState.PRE -> startLabel(ctx, ev, use24h)
-                    else -> cornerStatus(ctx, ev, use24h, hideScores).uppercase(Locale.getDefault())
-                }
-                if (ev.state == GameState.LIVE) MuiLiveTag(text = status) else SpotlightChip(status)
-                league?.let { SpotlightChip(it.name) }
+        SpotlightDetails(vm, detailsOf, matches[detailsOf.id].orEmpty(), use24h, hideScores, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun SpotlightDetails(
+    vm: SportsViewModel, ev: SportsEvent, channels: List<ChannelMatch>, use24h: Boolean, hideScores: Boolean, modifier: Modifier,
+) {
+    val ctx = LocalContext.current
+    val league = SportsCatalog.league(ev.leagueId)
+    val sport = league?.sport ?: Sport.OTHER
+    val sides = ev.ordered(sport)
+    val two = sides.size == 2 && sport != Sport.TENNIS
+    // Scorers: the scoring plays of the game the highlight settled on.
+    val plays = rememberScoringPlays(ev, hideScores, vm)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            val status = when (ev.state) {
+                GameState.LIVE -> listOf(stringResource(R.string.mpb_live).uppercase(Locale.getDefault()), ev.status).filter { !it.isNullOrBlank() }.joinToString(" · ")
+                GameState.PRE -> startLabel(ctx, ev, use24h)
+                else -> cornerStatus(ctx, ev, use24h, hideScores).uppercase(Locale.getDefault())
             }
-            val title = if (sides.size == 2) "${sides[0].team.name} ${if (sport.homeFirst) "vs" else "at"} ${sides[1].team.name}" else ev.title
-            MuiText(title, size = 22, strong = true, maxLines = if (two) 1 else 2)
-            if (plays.isNotEmpty()) {
-                val line = plays.asReversed().take(4).joinToString(" · ") { p -> listOfNotNull(p.text.takeIf { it.isNotBlank() }, p.clock.takeIf { it.isNotBlank() }).joinToString(" ") }
-                if (line.isNotBlank()) MuiText(line, size = 14, color = Color(0xFFCFD5DF), maxLines = 1)
-            } else if (sides.size != 2 && !ev.subtitle.isNullOrBlank()) MuiText(ev.subtitle, size = 14, color = Color(0xFFCFD5DF), maxLines = 1)
-            val mine = channels.sortedByDescending { it.score }
-            if (mine.isNotEmpty() && ev.state != GameState.POST) {
-                val first = stringResource(R.string.msp_on_channel, shortChannelName(mine[0].channel.name))
-                MuiText(if (mine.size > 1) "$first · " + stringResource(R.string.iptv_sports_network_plus_more, mine.size - 1) else first, size = 14, color = Color(0xFFCFD5DF), maxLines = 1)
-            } else if (ev.broadcasts.isNotEmpty()) MuiText(ev.broadcasts.joinToString(" · "), size = 14, color = Color(0xFFCFD5DF), maxLines = 1)
+            if (ev.state == GameState.LIVE) MuiLiveTag(text = status) else SpotlightChip(status)
+            league?.let { SpotlightChip(it.name) }
         }
+        val title = if (sides.size == 2) "${sides[0].team.name} ${if (sport.homeFirst) "vs" else "at"} ${sides[1].team.name}" else ev.title
+        MuiText(title, size = 22, strong = true, maxLines = if (two) 1 else 2)
+        if (plays.isNotEmpty()) {
+            val line = plays.asReversed().take(4).joinToString(" · ") { p -> listOfNotNull(p.text.takeIf { it.isNotBlank() }, p.clock.takeIf { it.isNotBlank() }).joinToString(" ") }
+            if (line.isNotBlank()) MuiText(line, size = 14, color = Color(0xFFCFD5DF), maxLines = 1)
+        } else if (sides.size != 2 && !ev.subtitle.isNullOrBlank()) MuiText(ev.subtitle, size = 14, color = Color(0xFFCFD5DF), maxLines = 1)
+        val mine = channels.sortedByDescending { it.score }
+        if (mine.isNotEmpty() && ev.state != GameState.POST) {
+            val first = stringResource(R.string.msp_on_channel, shortChannelName(mine[0].channel.name))
+            MuiText(if (mine.size > 1) "$first · " + stringResource(R.string.iptv_sports_network_plus_more, mine.size - 1) else first, size = 14, color = Color(0xFFCFD5DF), maxLines = 1)
+        } else if (ev.broadcasts.isNotEmpty()) MuiText(ev.broadcasts.joinToString(" · "), size = 14, color = Color(0xFFCFD5DF), maxLines = 1)
     }
 }
 
