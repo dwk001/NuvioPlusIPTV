@@ -88,7 +88,16 @@ class SportsRepository @Inject constructor(
     // Keep the optional guide index and parity checks on the existing test-channel gate.
     private val matcher = SportsMatcher(guideDb, sportsDir, sportsTable = com.nuvio.tv.BuildConfig.NUVIO_CHANNEL == "test",
         validateSportsTable = com.nuvio.tv.BuildConfig.NUVIO_CHANNEL == "test",
-        lowRam = MemoryBudget.isLowRamTier, checkpoint = ::matchingCheckpoint)
+        lowRam = MemoryBudget.isLowRamTier, checkpoint = ::matcherStep)
+    /** The long part of a search is running (the quick channels before it are not held back). */
+    @Volatile private var guideSearch = false
+    private val matcherPace = com.nuvio.tv.livetv.data.BackgroundWork.RemotePacer()
+
+    /** Between the matcher's own small steps: stop for a movie, and make room for someone moving around. */
+    private fun matcherStep() {
+        matchingCheckpoint()
+        if (guideSearch) matcherPace.step()
+    }
 
     private fun matchingCheckpoint() {
         if (com.nuvio.tv.livetv.data.BackgroundWork.onDemandPlaying.value) throw SportsMatchDeferred()
@@ -3228,6 +3237,7 @@ class SportsRepository @Inject constructor(
             }
             matchingCheckpoint()
             com.nuvio.tv.livetv.data.BackgroundWork.awaitRemoteQuiet()
+            guideSearch = true
             matcher.configureTable(matchingEvents, guideLeagues, f.words, now, gentle = !pageOnly())
             // All three days from one read of the guide (none at all when it hasn't changed).
             val listings = sportsCatching {
@@ -3276,6 +3286,7 @@ class SportsRepository @Inject constructor(
             }
             rebuildLiveScores()
         } finally {
+            guideSearch = false
             _matching.value = false
         }
     }
