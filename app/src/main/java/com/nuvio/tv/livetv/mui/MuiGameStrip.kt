@@ -62,8 +62,9 @@ internal class GameStripCursor(initial: Int, var id: String? = null) {
 }
 
 /** A card's picture, recorded once and replayed on every later frame. */
-private class CardPicture(val layer: GraphicsLayer) {
+private class CardPicture(val layer: GraphicsLayer, val caption: GraphicsLayer) {
     var stamp: Any? = null
+    var captionStamp: Any? = null
     /** What [artOf] found, and the arrivals it was worked out from. */
     var art: List<Any?> = emptyList()
     var artAt = -1
@@ -84,7 +85,8 @@ private class Arrivals {
         news.trySend(Unit)
     }
 
-    suspend fun publish() {
+    /** [prepare] redraws the cards that changed, one at a time, before the row shows them together. */
+    suspend fun publish(prepare: suspend () -> Unit) {
         for (one in news) {
             delay(32)
             while (true) {
@@ -93,6 +95,7 @@ private class Arrivals {
                 delay(left)
             }
             com.nuvio.tv.RemoteMotion.awaitIdle()
+            prepare()
             shown.intValue = count
         }
     }
@@ -136,6 +139,7 @@ internal fun MuiGameStrip(
     val context = LocalContext.current
     val ctx = context.applicationContext
     val density = LocalDensity.current
+    val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
     val measurer = rememberTextMeasurer(cacheSize = 0)
     val base = androidx.compose.material3.LocalTextStyle.current
     val layouts = remember(base, density) { HashMap<String, TextLayoutResult>() }
@@ -212,14 +216,16 @@ internal fun MuiGameStrip(
     val recorded = remember(graphics) { HashMap<String, CardPicture>() }
     DisposableEffect(graphics) {
         onDispose {
-            recorded.values.forEach { graphics.releaseGraphicsLayer(it.layer) }
+            recorded.values.forEach {
+                graphics.releaseGraphicsLayer(it.layer)
+                graphics.releaseGraphicsLayer(it.caption)
+            }
             recorded.clear()
         }
     }
 
     // Pictures for the cards on screen and one beyond. Drawing only ever looks them up.
     val arrivals = remember { Arrivals() }
-    LaunchedEffect(arrivals) { arrivals.publish() }
     // Pictures that could not be had: not asked for again on every press.
     val missing = remember(SportsLogoResolver.generation) { HashSet<String>() }
     val crestImages = remember { HashMap<String, ImageBitmap>() }
@@ -524,6 +530,64 @@ internal fun MuiGameStrip(
         more?.let { put(it, x) }
     }
 
+    /** Records what changed on a card since it was last recorded; true when there was something to do. */
+    fun prepare(card: StripCard, h: Float): Boolean {
+        val picture = recorded.getOrPut(card.ev.id) {
+            CardPicture(graphics.createGraphicsLayer(), graphics.createGraphicsLayer())
+        }
+        var worked = false
+        if (picture.artAt != arrivals.count) {
+            picture.artAt = arrivals.count
+            picture.art = artOf(card)
+        }
+        val stamp = listOf(card, h, style, accent, raised, picture.art)
+        if (picture.stamp != stamp) {
+            picture.stamp = stamp
+            // A plain density: handing the layer a draw scope as its density makes it ask itself forever.
+            picture.layer.record(density, direction, IntSize(cardW.roundToInt(), h.roundToInt())) { art(card, h) }
+            picture.layer.setRoundRectOutline(cornerRadius = corner)
+            picture.layer.clip = true
+            // Kept as one finished picture, so the gradients, crests and text are not painted again every frame.
+            picture.layer.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+            worked = true
+        }
+        val captionStamp = listOf(card, raised, dim, white)
+        if (picture.captionStamp != captionStamp) {
+            picture.captionStamp = captionStamp
+            val tall = with(density) { captionBlock.toPx() }.roundToInt() + 1
+            picture.caption.record(density, direction, IntSize(cardW.roundToInt(), tall)) { below(card, 0f) }
+            worked = true
+        }
+        return worked
+    }
+
+    /** Prepares the cards around [index] one at a time, so no single frame has to paint a whole row. */
+    suspend fun prepareAround(index: Int) {
+        val at = index.coerceIn(0, events.lastIndex)
+        val h = artwork.stripCardHeight.takeIf { it > 0f } ?: maxArtH
+        for (i in (at..at + 6) + (at - 1)) {
+            if (i in events.indices && prepare(cardAt(i), h)) delay(4)
+        }
+        // Far-off cards give their pictures back.
+        val near = events.subList(maxOf(0, at - 6), minOf(events.size, at + 13)).mapTo(HashSet()) { it.id }
+        val old = recorded.entries.iterator()
+        while (old.hasNext()) {
+            val (id, picture) = old.next()
+            if (id in near) continue
+            graphics.releaseGraphicsLayer(picture.layer)
+            graphics.releaseGraphicsLayer(picture.caption)
+            old.remove()
+        }
+    }
+    val latestPrepare by rememberUpdatedState(suspend { prepareAround(cursor.index) })
+    LaunchedEffect(arrivals) { arrivals.publish { latestPrepare() } }
+    LaunchedEffect(cards, style, accent, raised) {
+        snapshotFlow { cursor.index }.collectLatest {
+            delay(24) // After the frame that answers the press.
+            latestPrepare()
+        }
+    }
+
     MuiFocusBox(
         modifier = modifier.fillMaxWidth().height(8.dp + CARD_H + captionBlock + 8.dp)
             .onPreviewKeyEvent { event ->
@@ -559,6 +623,7 @@ internal fun MuiGameStrip(
             arrivals.shown.intValue // Draw again when pictures or colours have arrived.
             val top = 8.dp.toPx()
             val h = (size.height - top - 8.dp.toPx() - captionBlock.toPx()).coerceIn(1f, maxArtH)
+            artwork.stripCardHeight = h
             val current = cursor.index.coerceIn(0, events.lastIndex)
             val first = if (hideEarlier) current else maxOf(0, current - 1)
             val canvasWidth = size.width
@@ -568,27 +633,14 @@ internal fun MuiGameStrip(
                 var x = room + (first - current) * (cardW + gap)
                 while (x < canvasWidth && i <= events.lastIndex) {
                     val card = cardAt(i)
-                    // Recorded again only when what the card shows changes, or a picture arrives.
-                    val picture = recorded.getOrPut(card.ev.id) { CardPicture(graphics.createGraphicsLayer()) }
                     // Not observed: arrivals above say when to draw again.
-                    androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
-                        if (picture.artAt != arrivals.count) {
-                            picture.artAt = arrivals.count
-                            picture.art = artOf(card)
-                        }
-                        val stamp = listOf(card, h, style, accent, raised, picture.art)
-                        if (picture.stamp != stamp) {
-                            picture.stamp = stamp
-                            // A plain density: handing the layer this scope as its density makes it ask itself forever.
-                            picture.layer.record(density, layoutDirection, IntSize(cardW.roundToInt(), h.roundToInt())) { art(card, h) }
-                            picture.layer.setRoundRectOutline(cornerRadius = corner)
-                            picture.layer.clip = true
-                        }
-                    }
-                    translate(x, top) {
+                    androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation { prepare(card, h) }
+                    val picture = recorded.getValue(card.ev.id)
+                    // Whole pixels, so a card kept as a picture stays sharp.
+                    translate(x.roundToInt().toFloat(), top.roundToInt().toFloat()) {
                         drawRecorded(picture.layer)
                         if (focused && i == current) focusFrame(h)
-                        below(card, h)
+                        translate(0f, h.roundToInt().toFloat()) { drawRecorded(picture.caption) }
                     }
                     x += cardW + gap
                     i++

@@ -2388,6 +2388,8 @@ internal class SportsCrestWindow<T : Any> {
 internal class SportsArtworkPositions {
     val logos = SportsCrestWindow<android.graphics.Bitmap>()
     val badges = LeagueBadgeWindow<coil3.Image>()
+    /** How tall the rows' cards came out, so the next row's can be prepared before it is on screen. */
+    var stripCardHeight = 0f
     private val positions = mutableMapOf<String, Int>()
 
     fun save(key: String, start: Int) { positions[key] = start }
