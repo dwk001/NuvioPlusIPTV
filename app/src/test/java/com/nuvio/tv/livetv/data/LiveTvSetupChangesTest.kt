@@ -32,6 +32,7 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +67,7 @@ class LiveTvSetupChangesTest {
         val context = mockk<Context>(relaxed = true) {
             every { applicationContext } returns this
             every { filesDir } returns directory
+            every { getExternalFilesDir(any()) } returns directory
         }
         val profileManager = mockk<ProfileManager> {
             every { activeProfileId } returns MutableStateFlow(1)
@@ -107,7 +109,7 @@ class LiveTvSetupChangesTest {
             var initial = true
             preferences.changes.collect {
                 if (initial) { initial = false; ready.complete(Unit) }
-                else snapshots.send(preferences.exportForSync())
+                else snapshots.send(exportWhenSettled())
             }
         }
         try {
@@ -116,6 +118,18 @@ class LiveTvSetupChangesTest {
             block(snapshots)
         } finally { job.cancelAndJoin(); snapshots.close() }
         assertTrue(listeners.isEmpty())
+    }
+
+    /** Like the sync service, waits out a restore that is still being written. */
+    private suspend fun exportWhenSettled(): JSONObject {
+        while (true) {
+            try {
+                return preferences.exportForSync()
+            } catch (busy: IllegalStateException) {
+                if (busy is CancellationException) throw busy
+                delay(5)
+            }
+        }
     }
 
     private suspend fun Channel<JSONObject>.next(): JSONObject = withTimeout(5_000) { receive() }
