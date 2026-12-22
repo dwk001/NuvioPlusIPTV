@@ -172,6 +172,10 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.drawLayer as drawRecorded
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.unit.IntSize
 
 // The card in design dp (the 1200 dp design width), so the screen scale (MuiScale) carries it to any TV or monitor with the
 // same proportions. Sized so five cards sit across and two rows of games fit under My Sports' top section (was 248 x 137).
@@ -421,12 +425,13 @@ internal fun MuiSportsScreen(
 
     // Read the app setting before the shorter horizontal animation is installed.
     val verticalAnimation = sportsVerticalAnimation(LocalBringIntoViewSpec.current, ModernPrefs.animationsOn)
+    val backdropPage = remember { BackdropPage() }
     MuiTheme {
     MuiScrollSpec {
         MuiScale {
         // Design frame: the same start margin as Live TV, pills 27 from the top. Nothing is padded on the right
         // for the card rows: they run to the edge of the screen so you can see there is more to scroll to.
-        Column(Modifier.fillMaxSize().describedWhenRead().muiKeySound().muiScreenBackground().muiTopBarInset(reserveNavPill, 27.dp, 50.dp).padding(start = MuiMargin).muiHoldLeftStopsAtEdge()
+        Column(Modifier.fillMaxSize().describedWhenRead().muiKeySound().muiScreenBackground().onPlaced { backdropPage.place = it }.muiTopBarInset(reserveNavPill, 27.dp, 50.dp).padding(start = MuiMargin).muiHoldLeftStopsAtEdge()
             .onPreviewKeyEvent { e ->
                 // Play / Pause (as on the classic page): pauses or resumes what plays in the video window.
                 if (e.key == Key.MediaPlayPause || e.key == Key.MediaPlay || e.key == Key.MediaPause) {
@@ -552,7 +557,7 @@ internal fun MuiSportsScreen(
                     if (chip != CHIP_MINE) DayPills(vm.repo, day, Modifier.padding(end = SIDE_PANEL_ROOM)) { day = it }
 
                     val d = data
-                    androidx.compose.runtime.CompositionLocalProvider(LocalPlainGameRows provides settings.plainGameRows) {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalPlainGameRows provides settings.plainGameRows, LocalBackdropPage provides backdropPage) {
                     when {
                         d == null -> Note(if (loading) stringResource(R.string.mui_loading_scores) else (problem ?: stringResource(R.string.mui_loading)))
                         chip == CHIP_MINE -> MyRows(vm, d, follows, matches, now, use24h, settings.hideScores, verticalAnimation, onOpen = { event, opener ->
@@ -790,8 +795,55 @@ private fun Modifier.sportsFades(right: Boolean, bottom: Boolean, background: Co
     }
 }
 
-private fun Modifier.gameListFade(right: Boolean, bottom: Boolean = false): Modifier =
-    sportsFades(right, bottom, background = if (Mui.backdropOn) null else Mui.Bg)
+@Composable
+private fun Modifier.gameListFade(right: Boolean, bottom: Boolean = false): Modifier {
+    if (!right && !bottom) return this
+    val tint = if (Mui.backdropOn) Mui.tint else null
+    val page = LocalBackdropPage.current
+    return when {
+        tint == null -> sportsFades(right, bottom, background = if (Mui.backdropOn) Color.Black else Mui.Bg)
+        page == null -> sportsFades(right, bottom)
+        else -> fadeToBackdrop(tint, page, right, bottom)
+    }
+}
+
+/**
+ * The edges of a list on a tinted page: strips of the page's own background, painted once and laid over the list.
+ * It looks the same as masking the list, which painted all of it into a picture and then onto the page every frame.
+ */
+@Composable
+private fun Modifier.fadeToBackdrop(tint: Color, page: BackdropPage, right: Boolean, bottom: Boolean): Modifier {
+    // Where the list starts on the page, and how big the page is.
+    var spot by remember(page) { mutableStateOf<Pair<Offset, Size>?>(null) }
+    return onGloballyPositioned { list ->
+        page.place?.takeIf { it.isAttached }?.let {
+            spot = it.localPositionOf(list, Offset.Zero) to Size(it.size.width.toFloat(), it.size.height.toFloat())
+        }
+    }.drawWithCache {
+        val (at, whole) = spot ?: return@drawWithCache onDrawWithContent { drawContent() }
+        val coat = BackdropCoat(tint, whole)
+        val wide = size.width.roundToInt()
+        val tall = size.height.roundToInt()
+        val clearToFull = listOf(Color.Transparent, Color.Black)
+        val w = if (right) 56.dp.toPx().coerceAtMost(size.width) else 0f
+        val h = if (bottom) 44.dp.toPx().coerceAtMost(size.height) else 0f
+        val fromX = wide - kotlin.math.ceil(w).toInt()
+        val fromY = tall - kotlin.math.ceil(h).toInt()
+        val end = if (w <= 0f) null else obtainGraphicsLayer().keep(this, IntSize(wide - fromX, tall)) {
+            translate(-(at.x + fromX), -at.y) { coat.paint(this) }
+            drawRect(Brush.horizontalGradient(clearToFull, startX = this.size.width - w, endX = this.size.width), blendMode = BlendMode.DstIn)
+        }
+        val below = if (h <= 0f) null else obtainGraphicsLayer().keep(this, IntSize(wide, tall - fromY)) {
+            translate(-at.x, -(at.y + fromY)) { coat.paint(this) }
+            drawRect(Brush.verticalGradient(clearToFull, startY = this.size.height - h, endY = this.size.height), blendMode = BlendMode.DstIn)
+        }
+        onDrawWithContent {
+            drawContent()
+            if (end != null) translate(fromX.toFloat(), 0f) { drawRecorded(end) }
+            if (below != null) translate(0f, fromY.toFloat()) { drawRecorded(below) }
+        }
+    }
+}
 
 internal fun Modifier.rightEdgeFade(): Modifier = sportsFades(right = true, bottom = false)
 
