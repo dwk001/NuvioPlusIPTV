@@ -96,14 +96,17 @@ private fun followInFrames(ev: SportsEvent, frames: Int): SportsEvent {
     return if (shown.id == ev.id) ev else shown
 }
 
-/** A new league starts with an empty table. Never pair its artwork with the previous standings. */
+/**
+ * A new league starts with its own table if it was read before (the card beside it then keeps its width), otherwise
+ * with none. Never pair its artwork with the previous standings.
+ */
 @Composable
 internal fun rememberSpotlightTable(
     vm: SportsViewModel, league: com.nuvio.tv.livetv.sports.League?, hideScores: Boolean,
 ): Standings? {
     if (hideScores || league == null) return null
     return androidx.compose.runtime.key(league.id) {
-        produceState<Standings?>(null, vm) {
+        produceState(remember(vm) { if (vm.repo.mayHaveTable(league)) vm.repo.standings.value[league.id] else null }, vm) {
             if (vm.repo.mayHaveTable(league)) {
                 com.nuvio.tv.RemoteMotion.awaitIdle()
                 value = runCatching { vm.repo.standings(league.id) }.getOrNull()
