@@ -494,7 +494,13 @@ internal fun MuiGameStrip(
                 }
                 true
             }
-            .semantics { contentDescription = cardAt(cursor.index.coerceIn(0, events.lastIndex)).caption },
+            // Not observed: screen readers get real cards instead of this strip (useGameStrip), and other
+            // accessibility services would otherwise be sent the page again on every press.
+            .semantics {
+                contentDescription = androidx.compose.runtime.snapshots.Snapshot.withoutReadObservation {
+                    cardAt(cursor.index.coerceIn(0, events.lastIndex)).caption
+                }
+            },
         scale = 1f,
         ring = false,
         requester = requester,
