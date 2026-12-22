@@ -1214,7 +1214,7 @@ private fun EarlierGamesArrows(state: androidx.compose.foundation.lazy.LazyListS
     }
 }
 
-/** The one-canvas rows draw Brian's cards; plain rows, right-to-left and screen readers keep the card-by-card list. */
+/** The one-canvas rows draw the match cards; plain rows, right-to-left and screen readers keep the card-by-card list. */
 @Composable
 private fun useGameStrip(): Boolean {
     val access = LocalContext.current.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
