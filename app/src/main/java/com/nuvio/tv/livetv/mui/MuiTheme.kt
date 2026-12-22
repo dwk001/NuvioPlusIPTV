@@ -590,12 +590,12 @@ internal fun cardMiddle(a: Color, b: Color, k: Float = 0.5f): Color = Color(
 internal fun Modifier.matchGradient(a: Color, b: Color): Modifier =
     angleGradient(matchColors(a, b), 135f, MATCH_STOPS)
 
-private val MATCH_STOPS = listOf(0f, 0.25f, 0.5f, 0.75f, 1f)
+internal val MATCH_STOPS = listOf(0f, 0.25f, 0.5f, 0.75f, 1f)
 
 /** The colour maths for a pair of teams, done once: cards are redrawn far more often than pairs change. */
 private val matchColorCache = android.util.LruCache<Pair<Color, Color>, List<Color>>(128)
 
-private fun matchColors(a: Color, b: Color): List<Color> =
+internal fun matchColors(a: Color, b: Color): List<Color> =
     matchColorCache.get(a to b) ?: computeMatchColors(a, b).also { matchColorCache.put(a to b, it) }
 
 private fun computeMatchColors(a: Color, b: Color): List<Color> {

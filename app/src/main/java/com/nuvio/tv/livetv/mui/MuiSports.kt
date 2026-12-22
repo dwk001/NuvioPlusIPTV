@@ -177,9 +177,9 @@ import java.util.TimeZone
 // same proportions. Sized so five cards sit across and two rows of games fit under My Sports' top section (was 248 x 137).
 internal val CARD_W = 200.dp
 internal val CARD_H = 110.dp
-private val CARD_R = 15.dp
+internal val CARD_R = 15.dp
 private val gameCardShape = RoundedCornerShape(CARD_R)
-private val CARD_GAP = 18.dp
+internal val CARD_GAP = 18.dp
 /** League circle: 158 px at 1920 px wide. */
 private val LEAGUE_D = 99.dp
 
@@ -1079,7 +1079,7 @@ private fun LeagueTile(l: League, modifier: Modifier = Modifier, onClick: () -> 
 }
 
 /** Room to the left of the rows for a card's focus glow: the lists are widened by this much and padded back. */
-private val GLOW_ROOM = 28.dp
+internal val GLOW_ROOM = 28.dp
 private val ROW_END = PaddingValues(start = GLOW_ROOM, end = 48.dp, top = 8.dp, bottom = 8.dp)
 
 /**
@@ -1109,6 +1109,18 @@ private fun Modifier.fadeOffLeft(state: androidx.compose.foundation.lazy.LazyLis
 
 /** Fading arrows in the space left of a row, one to three, for the games off to the left (Left goes back to them). */
 @Composable
+private fun EarlierGamesArrows(count: Int) {
+    val n = count.coerceAtMost(3)
+    if (n <= 0) return
+    Box(Modifier.offset(x = -GLOW_ROOM).padding(top = 8.dp).width(GLOW_ROOM).height(CARD_H)) {
+        listOf(0.3f, 0.6f, 1f).takeLast(n).forEachIndexed { k, a ->
+            Icon(Icons.Filled.ChevronLeft, null, tint = Mui.Text.copy(alpha = a),
+                modifier = Modifier.align(Alignment.CenterStart).offset(x = (2 + 6 * k).dp).size(16.dp))
+        }
+    }
+}
+
+@Composable
 private fun EarlierGamesArrows(state: androidx.compose.foundation.lazy.LazyListState) {
     val halfCard = with(androidx.compose.ui.platform.LocalDensity.current) { (CARD_W / 2).roundToPx() }
     val earlier by remember(state) {
@@ -1124,6 +1136,32 @@ private fun EarlierGamesArrows(state: androidx.compose.foundation.lazy.LazyListS
                 modifier = Modifier.align(Alignment.CenterStart).offset(x = (2 + 6 * k).dp).size(16.dp))
         }
     }
+}
+
+/** The one-canvas rows draw Brian's cards; plain rows, right-to-left and screen readers keep the card-by-card list. */
+@Composable
+private fun useGameStrip(): Boolean {
+    val access = LocalContext.current.getSystemService(android.view.accessibility.AccessibilityManager::class.java)
+    return !LocalPlainGameRows.current && access?.isTouchExplorationEnabled != true &&
+        androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Ltr
+}
+
+/** A row's cursor, moved to the game the person came back from. */
+@Composable
+private fun rememberGameStripCursor(key: String, events: List<SportsEvent>, start: Int): GameStripCursor {
+    val cursor = androidx.compose.runtime.saveable.rememberSaveable(key, saver = GameStripCursor.Saver) {
+        GameStripCursor(start, events.getOrNull(start)?.id)
+    }
+    ReturnCard.id?.let { target ->
+        remember(target, events) {
+            val i = events.indexOfFirst { it.id == target }
+            if (i >= 0) {
+                cursor.index = i
+                cursor.id = target
+            }
+        }
+    }
+    return cursor
 }
 
 /** The row's last result beside its name ("PIT 24 – 17 CLE"; with scores hidden, only the teams). Not focusable. */
@@ -1279,7 +1317,17 @@ private fun Sections(
                             if (i >= 0 && ReturnCard.id == target) rowState.scrollToItem(i)
                         }
                     }
-                    GameRowScroll { pad ->
+                    if (useGameStrip()) {
+                        val cursor = rememberGameStripCursor(rowKey, list, 0)
+                        val opener = remember { FocusRequester() }
+                        RegisterLanding(rowKey, opener)
+                        ReturnCard.id?.let { target -> if (list.any { it.id == target }) ReturnFocusTo(target, opener) }
+                        MuiGameStrip(list, cursor, opener, dates, use24h, hideScores, matches, reminders, null, artwork,
+                            modifier = Modifier.glowRoom().trackSportsRow(rowKey).muiBackRow {
+                                if (cursor.index == 0) false else { cursor.index = 0; cursor.id = list.firstOrNull()?.id; true }
+                            },
+                            hideEarlier = false, onFocused = { spotId.value = it.id }, onHold = onHold, onOpen = onOpen)
+                    } else GameRowScroll { pad ->
                     LazyRow(Modifier.glowRoom().trackSportsRow(rowKey).sportsGameRowFocus().muiBackRow(), state = rowState, horizontalArrangement = Arrangement.spacedBy(CARD_GAP), contentPadding = pad) {
                         itemsIndexed(list, key = { _, ev -> ev.id }) { i, ev ->
                             val opener = remember { FocusRequester() }
@@ -1745,7 +1793,17 @@ private fun MyRows(
                     Spacer(Modifier.height(4.dp))
                     val heroState = rememberLazyListState()
                     val details = artwork.rowDetails(listState, "hero", heroState)
-                    LiveTodayRow(page.heroes, heroState) { ev, opener, index ->
+                    if (useGameStrip()) {
+                        val cursor = rememberGameStripCursor("hero", page.heroes, 0)
+                        val opener = remember { FocusRequester() }
+                        RegisterLanding("hero", opener)
+                        ReturnCard.id?.let { target -> if (page.heroes.any { it.id == target }) ReturnFocusTo(target, opener) }
+                        MuiGameStrip(page.heroes, cursor, opener, dates, use24h, hideScores, matches, reminders, playingId, artwork,
+                            modifier = Modifier.glowRoom().trackSportsRow("hero").muiBackRow {
+                                if (cursor.index == 0) false else { cursor.index = 0; cursor.id = page.heroes.firstOrNull()?.id; true }
+                            },
+                            hideEarlier = false, onFocused = { spotId.value = it.id }, onHold = onHold, onOpen = onOpen)
+                    } else LiveTodayRow(page.heroes, heroState) { ev, opener, index ->
                         RegisterGame("hero", heroState, index, opener)
                         ReturnFocusTo(ev.id, opener)
                         MuiMatchCard(ev, dates, use24h, hideScores, channelNameOf(matches, ev), rowArtwork = artwork, moreChannels = moreChannelsOf(matches, ev), playing = ev.id == playingId, fitPair = fitPair, showArt = visibleCardArtwork(heroState, index), rowDetails = details, modifier = Modifier.width(CARD_W).stopAtSportsRowEnd(ev.id == page.heroes.last().id).spotOn(ev), reminded = ev.id in reminders,
@@ -1792,6 +1850,29 @@ private fun MyRows(
                 // A game finishing (or the row's games updating) while you're not in the row moves it on to the current game,
                 // until you've moved along the row yourself.
                 LaunchedEffect(start) { if (!rowFocused && !browsed && rowState.firstVisibleItemIndex != start) rowState.scrollToItem(start) }
+                if (useGameStrip()) {
+                    val cursor = rememberGameStripCursor(row.key, row.events, start)
+                    var placed by remember { mutableStateOf(start) }
+                    // A game finishing moves the row on, until you've moved along it yourself.
+                    LaunchedEffect(start) {
+                        if (!rowFocused && !browsed && cursor.index == placed && start in row.events.indices) {
+                            cursor.index = start
+                            cursor.id = row.events[start].id
+                        }
+                        placed = start
+                    }
+                    RegisterLanding(row.key, startReq)
+                    ReturnCard.id?.let { target -> if (row.events.any { it.id == target }) ReturnFocusTo(target, startReq) }
+                    Box(Modifier.fillMaxWidth().then(if (fitPair) Modifier.weight(1f, fill = false) else Modifier)) {
+                        MuiGameStrip(row.events, cursor, startReq, dates, use24h, hideScores, matches, reminders, playingId, artwork,
+                            modifier = Modifier.glowRoom().trackSportsRow(row.key).muiBackRow {
+                                if (cursor.index == start || start !in row.events.indices) false
+                                else { cursor.index = start; cursor.id = row.events[start].id; true }
+                            }.onFocusChanged { rowFocused = it.hasFocus; if (it.hasFocus) browsed = true },
+                            hideEarlier = true, onFocused = { spotId.value = it.id }, onHold = onHold, onOpen = onOpen)
+                        EarlierGamesArrows(cursor.index)
+                    }
+                } else {
                 Box(Modifier.fillMaxWidth()) {
                 GameRowScroll { pad ->
                 // Back (like Home): to the game on now / next, where the row opens, before the side menu.
@@ -1821,6 +1902,7 @@ private fun MyRows(
                 }
                 }
                 EarlierGamesArrows(rowState)
+                }
                 }
             }
         }
@@ -2011,7 +2093,7 @@ internal fun MuiMatchCard(
 /** Keeps the crest colours from being read for cards that never show them. */
 private val NO_ART: State<Boolean> = mutableStateOf(false)
 
-private fun artRequest(ctx: android.content.Context, url: String, width: Int, height: Int) =
+internal fun artRequest(ctx: android.content.Context, url: String, width: Int, height: Int) =
     coil3.request.ImageRequest.Builder(ctx).data(url).size(width = width, height = height).build()
 
 /**
@@ -2365,7 +2447,7 @@ private fun rememberSportsArtwork(
     return positions
 }
 
-private fun crestRequest(ctx: android.content.Context, url: String, px: Int) =
+internal fun crestRequest(ctx: android.content.Context, url: String, px: Int) =
     SportsImages.request(ctx, SportsImages.sized(url, px) ?: SportsImages.secure(url), px)
 
 /** Reuse the card's exact request. Draw a moving badge without laying out an image, mask and shadow. */
