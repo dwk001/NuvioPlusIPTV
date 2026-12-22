@@ -1661,10 +1661,17 @@ private fun Modifier.landingGroup(key: String): Modifier {
     return trackSportsRow(key).focusRequester(target).focusGroup()
 }
 
-/** The rows above and below the screen stay ready, so moving up or down shows a finished row instead of building one. */
+/**
+ * The rows above and below the screen stay ready, so moving up or down shows a finished row instead of building one. Two
+ * screens each way: turning round, the list only starts on the rows further back after the press that needs them, and with
+ * one screen every second press up built its row while it came into view. TVs short on memory keep one.
+ */
 @Composable
 private fun rememberSportsColumnState(): LazyListState {
-    val window = remember { androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = 1f, behindFraction = 1f) }
+    val window = remember {
+        val screens = if (com.nuvio.tv.ui.screens.settings.MemoryBudget.isLowRamTier) 1f else 2f
+        androidx.compose.foundation.lazy.layout.LazyLayoutCacheWindow(aheadFraction = screens, behindFraction = screens)
+    }
     return rememberLazyListState(cacheWindow = window)
 }
 

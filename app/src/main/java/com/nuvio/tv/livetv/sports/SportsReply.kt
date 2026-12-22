@@ -1,10 +1,14 @@
 package com.nuvio.tv.livetv.sports
 
 import com.squareup.moshi.JsonReader
+import java.io.File
 import okhttp3.ResponseBody
 import okio.Buffer
 import okio.BufferedSource
 import okio.ByteString.Companion.decodeHex
+import okio.buffer
+import okio.sink
+import okio.source
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -22,12 +26,32 @@ internal class SportsReply private constructor(private val body: Buffer) {
     /** The reply as the usual tree, without what [skim] passes over. The reply itself isn't used up. */
     fun read(skim: JsonSkim): JSONObject = skim.read(body.clone())
 
+    fun readList(skim: JsonSkim): JSONArray = skim.readList(body.clone())
+
+    /** What stands before the first line break ("" when there is none), and everything after it. */
+    fun splitLine(): Pair<String, SportsReply> {
+        val rest = body.clone()
+        val end = rest.indexOf('\n'.code.toByte())
+        if (end < 0L) return "" to this
+        val head = rest.readUtf8(end)
+        rest.skip(1)
+        return head to SportsReply(rest)
+    }
+
+    /** Saves the reply to [file], after [head]. */
+    fun saveTo(file: File, head: String = "") = file.sink().buffer().use { out ->
+        out.writeUtf8(head)
+        out.writeAll(body.clone())
+    }
+
     override fun toString(): String = body.clone().readUtf8()
 
     companion object {
         private val BOM = "efbbbf".decodeHex()
 
         fun of(text: String) = SportsReply(Buffer().writeUtf8(text))
+
+        fun of(file: File) = SportsReply(Buffer().also { all -> file.source().use { all.writeAll(it) } })
 
         fun of(body: ResponseBody): SportsReply {
             // JSON is UTF-8; anything a server labels otherwise is turned into it first.
@@ -56,11 +80,11 @@ internal class JsonSkim(skip: Set<String>, known: Set<String>, inside: Map<Strin
     private val options = JsonReader.Options.of(*names)
     private val below = Array(names.size) { inside[names[it]] ?: this }
 
-    fun read(source: BufferedSource): JSONObject {
-        val reader = JsonReader.of(source)
-        reader.isLenient = true
-        return readObject(reader)
-    }
+    fun read(source: BufferedSource): JSONObject = readObject(open(source))
+
+    fun readList(source: BufferedSource): JSONArray = readArray(open(source))
+
+    private fun open(source: BufferedSource) = JsonReader.of(source).apply { isLenient = true }
 
     private fun readObject(reader: JsonReader): JSONObject {
         val out = JSONObject()
@@ -120,6 +144,36 @@ internal class JsonSkim(skip: Set<String>, known: Set<String>, inside: Map<Strin
                 "notes", "order", "period", "recent", "records", "region", "score", "shortDetail", "shortDisplayName",
                 "shortName", "situation", "state", "status", "summary", "team", "timeValid", "type", "value", "venue",
                 "winner",
+            )
+        )
+
+        /** For [SportsFeeds.parseSchedule]: a season's games come in the scoreboard's shape. */
+        val SCHEDULE = SCOREBOARD
+
+        /** For [SportsFeeds.parseTeams]. */
+        val TEAMS = JsonSkim(
+            skip = setOf("links", "uid", "guid", "images", "venue", "nextEvent", "athletes", "statistics"),
+            known = setOf(
+                "abbreviation", "alternateColor", "color", "displayName", "height", "href", "id", "isActive", "isAllStar",
+                "lastUpdated", "location", "logos", "name", "nickname", "rel", "shortDisplayName", "slug", "team", "width",
+            )
+        )
+
+        /** For [Standings.parseEspn]. */
+        val STANDINGS = JsonSkim(
+            skip = setOf("links", "uid", "guid", "images", "venue"),
+            known = setOf(
+                "abbreviation", "description", "displayName", "displayValue", "entries", "href", "id", "isActive", "location",
+                "logos", "name", "shortDisplayName", "stats", "summary", "team", "type", "value",
+            )
+        )
+
+        /** For [SportsEventCodec]: the app's own files, where nothing is left out. */
+        val SAVED_GAMES = JsonSkim(
+            skip = emptySet(),
+            known = setOf(
+                "i", "l", "t", "st", "n", "nt", "sub", "s", "a", "h", "b", "si", "src", "p", "e", "no", "sc", "nc", "na", "rd",
+                "wk", "end", "w", "sd", "d", "ab", "ss", "m", "r", "id", "f", "lo", "c", "c2", "lg", "tr", "rk", "of", "pe",
             )
         )
 

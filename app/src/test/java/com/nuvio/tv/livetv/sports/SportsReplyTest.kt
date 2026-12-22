@@ -158,6 +158,39 @@ class SportsReplyTest {
         same("videos", without(whole.getJSONArray("videos"), setOf("images")), SportsReply.of(text).read(JsonSkim.SUMMARY_WITH_VIDEOS).getJSONArray("videos"))
     }
 
+    @Test
+    fun `tables team lists and saved games come out the same`() {
+        fun row(i: Int) = """{"team":{$clutter,"id":"$i","location":"City","name":"Club $i","abbreviation":"C$i","displayName":"City Club $i",
+            "shortDisplayName":"Club $i","isActive":true,"logos":[{"href":"https://x/$i.png","rel":["full","default"]}]},"note":{"color":"#81D6AC","description":"Champions League","rank":$i},
+            "stats":[{"name":"wins","displayName":"Wins","type":"wins","value":${10 - i}.0,"displayValue":"${10 - i}"},{"name":"losses","type":"losses","value":$i,"displayValue":"$i"},
+            {"name":"winPercent","type":"winpercent","value":0.75,"displayValue":".750"},{"name":"clincher","type":"clincher","description":"Clinched","displayValue":"x"},
+            {"name":"overall","type":"total","summary":"${10 - i}-$i","displayValue":"${10 - i}-$i"},{"name":"playoffSeed","type":"playoffseed","value":$i.0,"displayValue":"$i"}]}"""
+        val table = """{$clutter,"name":"NFL","children":[{"name":"American Football Conference","abbreviation":"AFC","children":[{"name":"AFC East","standings":{$clutter,
+            "seasonDisplayName":"2026","entries":[${row(2)},${row(1)}]}}]},{"name":"National Football Conference","standings":{"season":2026,"entries":[${row(3)}]}}]}"""
+        val standings = Standings.parseEspn(nfl, SportsReply.of(table), 5L)!!
+        assertEquals(listOf("AFC East", "National Football Conference"), standings.groups.map { it.name })
+        val first = standings.groups[0].rows[0]
+        assertEquals(listOf("1", "Club 1", "https://x/1.png", "9-1", "x", "Clinched"), listOf(first.id, first.shortName, first.logo, first.record, first.clincher, first.clincherText))
+        assertEquals("Champions League", first.zone?.label)
+
+        val teams = SportsFeeds.parseTeams(nfl, SportsReply.of("""{"sports":[{"leagues":[{"teams":[{"team":{$clutter,"id":"1","displayName":"City Bears","name":"Bears",
+            "color":"112233","logos":[{"href":"https://x/d.png","rel":["full","dark"]},{"href":"https://x/1.png","rel":["full","default"]}]}}]}]}]}"""))
+        assertEquals("https://x/1.png", teams.single().logo)
+        assertEquals(0xFF112233, teams.single().color)
+
+        val games = SportsFeeds.parseScoreboard(nfl, scoreboard())
+        assertEquals(games, SportsFeeds.parseSchedule(nfl, SportsReply.of(scoreboard())))
+        val file = File.createTempFile("games", ".json")
+        try {
+            SportsReply.of(SportsEventCodec.encode(games)).saveTo(file, "P123\n")
+            val (head, saved) = SportsReply.of(file).splitLine()
+            assertEquals("P123", head)
+            assertEquals(games, SportsEventCodec.decode(saved))
+        } finally { file.delete() }
+        assertEquals(null, SportsEventCodec.decode("not a list"))
+        assertEquals("", SportsReply.of("no break").splitLine().first)
+    }
+
     private fun without(list: JSONArray, names: Set<String>): JSONArray = JSONArray(list.toString()).also { a ->
         for (i in 0 until a.length()) names.forEach { a.getJSONObject(i).remove(it) }
     }
@@ -183,9 +216,15 @@ class SportsReplyTest {
                 if (until == null) text.length else text.indexOf(until).also { assertTrue(until, it >= 0) })
             return Regex("""\(\s*"([A-Za-z]\w*)"""").findAll(part).map { it.groupValues[1] }.toSet()
         }
-        val scoreboard = read("SportsFeeds.kt", "fun team(league", "fun pickLogo") + read("SportsFeeds.kt", "fun parseScoreboard(", "fun parseSummary(")
-        assertTrue("competitors" in scoreboard)
+        val scoreboard = read("SportsFeeds.kt", "fun team(league", "fun parseTeams(") + read("SportsFeeds.kt", "fun parseSchedule(", "fun parseSummary(")
+        assertTrue("competitors" in scoreboard && "slug" in scoreboard)
         assertEquals(emptySet<String>(), scoreboard intersect JsonSkim.SCOREBOARD.skipped)
+        val teams = read("SportsFeeds.kt", "fun team(league", "val leagueLogos")
+        assertTrue("sports" in teams && "alternateColor" in teams)
+        assertEquals(emptySet<String>(), teams intersect JsonSkim.TEAMS.skipped)
+        val standings = read("SportsStandings.kt", "fun parseEspn(", "fun parseTsdb(")
+        assertTrue("entries" in standings && "logos" in standings)
+        assertEquals(emptySet<String>(), standings intersect JsonSkim.STANDINGS.skipped)
         val summary = read("SportsFeeds.kt", "fun parseSummary(", "fun parseFixtures(") + read("SportsExtras.kt") + read("SportsMatchIncidents.kt")
         assertTrue("winprobability" in summary)
         assertEquals(emptySet<String>(), summary intersect JsonSkim.SUMMARY.skipped)

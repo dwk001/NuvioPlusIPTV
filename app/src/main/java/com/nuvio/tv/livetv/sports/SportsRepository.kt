@@ -1741,17 +1741,15 @@ class SportsRepository @Inject constructor(
     }
 
     /** Games saved by [saveGames], or by older versions as the feed's answer (read the old way). */
-    private fun readGames(l: League, text: String, key: String): Pair<Long, List<SportsEvent>>? {
-        val nl = text.indexOf('\n')
-        if (nl <= 0) return null
-        val head = text.substring(0, nl)
+    private fun readGames(l: League, file: File, key: String): Pair<Long, List<SportsEvent>>? {
+        val (head, saved) = SportsReply.of(file).splitLine()
         return if (head.startsWith("P")) {
             val at = head.substring(1).toLongOrNull() ?: return null
-            at to (SportsEventCodec.decode(text.substring(nl + 1)) ?: return null)
+            at to (SportsEventCodec.decode(saved) ?: return null)
         } else {
             val at = head.toLongOrNull() ?: return null
             resave += key
-            at to text.substring(nl + 1).split(RAW_SEP).flatMap { sportsCatching { SportsFeeds.parseScoreboard(l, it) }.getOrDefault(emptyList()) }.distinctBy { it.id }
+            at to saved.toString().split(RAW_SEP).flatMap { sportsCatching { SportsFeeds.parseScoreboard(l, it) }.getOrDefault(emptyList()) }.distinctBy { it.id }
         }
     }
 
@@ -2088,7 +2086,7 @@ class SportsRepository @Inject constructor(
         val cur = scheduleData.value[t.key]
         // A saved schedule that still holds a game gone stale (live for days, or never started) is fetched again now.
         if (cur != null && now - cur.fetchedAt < (if (force) HOUR else 6 * HOUR) && cur.events.none { SportsStale.isStale(it, now) }) return
-        val raws = ArrayList<Pair<League, String>>()
+        val raws = ArrayList<Pair<League, SportsReply>>()
         sportsCatching { feeds.teamScheduleRaw(path, t.teamId, fixtures = false) }.getOrNull()?.let { raws += l to it }
         if (path.startsWith("soccer/") || l.national) {
             com.nuvio.tv.livetv.data.BackgroundWork.awaitOnDemandIdle()
@@ -2123,7 +2121,7 @@ class SportsRepository @Inject constructor(
     }
 
     /** One list from a team's schedule answers: each game once, under the first competition it came with. */
-    private fun mergeSchedule(raws: List<Pair<League, String>>): List<SportsEvent> {
+    private fun mergeSchedule(raws: List<Pair<League, SportsReply>>): List<SportsEvent> {
         val byId = LinkedHashMap<String, SportsEvent>()
         for ((rl, raw) in raws) {
             // First answer wins: the team's main league is asked first, and only has its own
@@ -2162,7 +2160,7 @@ class SportsRepository @Inject constructor(
         if (!file.exists()) return emptyList()
         // Kept once read: each followed team of a league asked for it again, reading and parsing a
         // file of hundreds of teams every time at start-up.
-        val teams = sportsCatching { SportsFeeds.parseTeams(league, file.readText()) }.getOrDefault(emptyList())
+        val teams = sportsCatching { SportsFeeds.parseTeams(league, SportsReply.of(file)) }.getOrDefault(emptyList())
         if (teams.isNotEmpty()) synchronized(teamCache) { teamCache[league.id] = teams }
         return teams
     }
@@ -2445,7 +2443,7 @@ class SportsRepository @Inject constructor(
                 if (!file.exists()) continue
                 runCatching {
                     if (now - file.lastModified() > 7 * DAY) return@runCatching
-                    val (savedAt, games) = readGames(l, file.readText(), "ah|$key") ?: return@runCatching
+                    val (savedAt, games) = readGames(l, file, "ah|$key") ?: return@runCatching
                     out[key] = LeagueData(games, savedAt, null)
                 }
             }
@@ -2459,7 +2457,7 @@ class SportsRepository @Inject constructor(
         if (!file.exists()) return null
         return runCatching {
             if (now - file.lastModified() > 3 * DAY + HOUR) return@runCatching null
-            val (savedAt, games) = readGames(l, file.readText(), "wk|" + l.id) ?: return@runCatching null
+            val (savedAt, games) = readGames(l, file, "wk|" + l.id) ?: return@runCatching null
             // Checked since without a change: as fresh as that check.
             val at = maxOf(savedAt, file.lastModified())
             if (now - at > 3 * DAY) return@runCatching null
@@ -2488,7 +2486,7 @@ class SportsRepository @Inject constructor(
             if (!file.exists()) continue
             runCatching {
                 if (now - file.lastModified() > 2 * DAY) return@runCatching
-                val (savedAt, games) = readGames(l, file.readText(), "pa|$id") ?: return@runCatching
+                val (savedAt, games) = readGames(l, file, "pa|$id") ?: return@runCatching
                 wk["p|$id"] = LeagueData(games, savedAt, null)
             }
         }
@@ -2501,10 +2499,9 @@ class SportsRepository @Inject constructor(
             val rawFile = File(dir, "ts_${safe(t.key)}.json")
             if (quick.exists() && (!rawFile.exists() || quick.lastModified() >= rawFile.lastModified() - 5_000L)) {
                 val got = runCatching {
-                    val text = quick.readText()
-                    val nl = text.indexOf('\n')
-                    val at = text.substring(1, nl).toLong()
-                    SportsEventCodec.decode(text.substring(nl + 1))?.let { LeagueData(it, at, null) }
+                    val (head, saved) = SportsReply.of(quick).splitLine()
+                    val at = head.substring(1).toLong()
+                    SportsEventCodec.decode(saved)?.let { LeagueData(it, at, null) }
                 }.getOrNull()
                 if (got != null) { sched[t.key] = got; continue }
             }
@@ -2516,7 +2513,7 @@ class SportsRepository @Inject constructor(
                 val at = text.substring(0, nl).toLong()
                 val raws = text.substring(nl + 1).split(RAW_SEP).mapNotNull { part ->
                     val tab = part.indexOf('\t')
-                    if (tab <= 0) null else SportsCatalog.league(part.substring(0, tab))?.let { it to part.substring(tab + 1) }
+                    if (tab <= 0) null else SportsCatalog.league(part.substring(0, tab))?.let { it to SportsReply.of(part.substring(tab + 1)) }
                 }
                 if (raws.isNotEmpty()) {
                     val worked = LeagueData(mergeSchedule(raws), at, null)
@@ -2545,7 +2542,7 @@ class SportsRepository @Inject constructor(
         return runCatching {
             // Too old to be worth reading (saved more than 2 days ago).
             if (now - file.lastModified() > 2 * DAY + HOUR) return@runCatching null
-            val (savedAt, games) = readGames(l, file.readText(), "sb|" + l.id) ?: return@runCatching null
+            val (savedAt, games) = readGames(l, file, "sb|" + l.id) ?: return@runCatching null
             // Checked since without a change: as fresh as that check.
             val at = maxOf(savedAt, file.lastModified())
             if (now - at > 2 * DAY) return@runCatching null
@@ -3599,12 +3596,12 @@ class SportsRepository @Inject constructor(
             if (!mayHaveTable(league)) return@withContext null
             val file = File(dir, "table_${safe(leagueId)}.json")
             val raw = runCatching {
-                if (leagueId.startsWith("tsdb/")) feeds.footballLeagueRaw(leagueId.removePrefix("tsdb/"))
+                if (leagueId.startsWith("tsdb/")) SportsReply.of(feeds.footballLeagueRaw(leagueId.removePrefix("tsdb/")))
                 else feeds.standingsRaw(Standings.espnUrl(league) ?: return@withContext null)
             }.getOrElse { e ->
                 Log.w(TAG, "Table for $leagueId failed: ${describe(e)}")
                 // No connection: the last copy (it says how old it is on the page).
-                val old = runCatching { file.takeIf { it.exists() }?.readText() }.getOrNull()
+                val old = runCatching { file.takeIf { it.exists() }?.let { SportsReply.of(it).splitLine() } }.getOrNull()
                 // ESPN answered with an error (HTTP 400 for the leagues it has no table for) and there is no copy: TheSportsDB's table.
                 if (old == null) tsdbTable(league, now)?.let { st -> _standings.update { it + (leagueId to st) }; return@withContext st }
                 // ESPN said plainly it has no table (HTTP 400/404, or no table in the other feeds) and TheSportsDB has none
@@ -3613,8 +3610,8 @@ class SportsRepository @Inject constructor(
                     val msg = e.message.orEmpty()
                     if (msg == "no table" || msg.startsWith("HTTP 400") || msg.startsWith("HTTP 404")) noTable[leagueId] = now
                 }
-                val at = old?.substringBefore('\n')?.toLongOrNull() ?: return@withContext _standings.value[leagueId]
-                return@withContext (parseTable(league, old!!.substringAfter('\n'), at) ?: _standings.value[leagueId])
+                val at = old?.first?.toLongOrNull() ?: return@withContext _standings.value[leagueId]
+                return@withContext (parseTable(league, old.second, at) ?: _standings.value[leagueId])
                     ?.also { st -> _standings.update { it + (leagueId to st) } }
             }
             var table = parseTable(league, raw, now)
@@ -3624,7 +3621,7 @@ class SportsRepository @Inject constructor(
                 noTable[leagueId] = now
                 return@withContext null
             }
-            runCatching { file.writeText("$now\n$raw") }
+            runCatching { raw.saveTo(file, "$now\n") }
             // Form (the last five as squares): ESPN's tables don't have it, so it comes from the last
             // six weeks' results (one request).
             if (table.kind != StandingsKind.RACING && table.source == "ESPN") {
@@ -3661,8 +3658,8 @@ class SportsRepository @Inject constructor(
         }
     }
 
-    private fun parseTable(league: League, raw: String, at: Long): Standings? = runCatching {
-        if (league.id.startsWith("tsdb/")) Standings.parseTsdb(league, raw, at, context) else Standings.parseEspn(league, raw, at, context)
+    private fun parseTable(league: League, raw: SportsReply, at: Long): Standings? = runCatching {
+        if (league.id.startsWith("tsdb/")) Standings.parseTsdb(league, raw.toString(), at, context) else Standings.parseEspn(league, raw, at, context)
     }.getOrNull()?.takeIf { s -> s.groups.any { it.rows.isNotEmpty() } }
 
     /** The tables My Sports' row headers need ("2nd in Premier League"): your teams' own leagues. */
@@ -3702,7 +3699,7 @@ class SportsRepository @Inject constructor(
         val cur = lookedUp.value[team.key]
         val path = league?.espnPath
         if (!followed && league != null && path != null && (cur == null || now - cur.fetchedAt > HOUR)) {
-            val raws = ArrayList<Pair<League, String>>()
+            val raws = ArrayList<Pair<League, SportsReply>>()
             runCatching { feeds.teamScheduleRaw(path, team.id, fixtures = false) }.getOrNull()?.let { raws += league to it }
             if (path.startsWith("soccer/") || league.national) {
                 runCatching { feeds.teamScheduleRaw(path, team.id, fixtures = true) }.getOrNull()?.let { raws += league to it }
@@ -3743,9 +3740,9 @@ class SportsRepository @Inject constructor(
         if (league.espnPath == null) return emptyList()
         val file = File(dir, "teams_${safe(league.id)}.json")
         val fresh = file.exists() && System.currentTimeMillis() - file.lastModified() < 7 * DAY
-        val raw = (if (fresh) runCatching { file.readText() }.getOrNull() else null)
-            ?: runCatching { feeds.teamsRaw(league).also { runCatching { file.writeText(it) } } }.getOrNull()
-            ?: runCatching { file.readText() }.getOrNull()
+        val raw = (if (fresh) runCatching { SportsReply.of(file) }.getOrNull() else null)
+            ?: runCatching { feeds.teamsRaw(league).also { runCatching { it.saveTo(file) } } }.getOrNull()
+            ?: runCatching { SportsReply.of(file) }.getOrNull()
             ?: return emptyList()
         val list = runCatching { SportsFeeds.parseTeams(league, raw) }.getOrDefault(emptyList())
             .sortedBy { (it.location ?: it.fullName).lowercase(Locale.ROOT) }

@@ -561,14 +561,15 @@ internal fun MuiGameStrip(
         for (i in (at..at + reach) + (at - 1)) {
             if (i in events.indices) shelf.paint(row) { prepare(cardAt(i), h) }
         }
-        // Far-off cards give their pictures back.
-        val near = events.subList(maxOf(0, at - 3), minOf(events.size, at + reach + 3)).mapTo(HashSet()) { it.id }
+        // Far-off cards give their pictures back; a row without the highlight only keeps what it shows on arrival.
+        val spare = if (focused) 2 else 0
+        val near = events.subList(maxOf(0, at - 1 - spare), minOf(events.size, at + reach + 1 + spare)).mapTo(HashSet()) { it.id }
         row.release(graphics) { it in near }
     }
     val latestPrepare by rememberUpdatedState(suspend { prepareAround(cursor.index) })
     LaunchedEffect(arrivals) { arrivals.publish { latestPrepare() } }
     LaunchedEffect(cards, style, accent, raised, row, shelf.round.intValue) {
-        snapshotFlow { cursor.index to row.height.floatValue }.collectLatest { latestPrepare() }
+        snapshotFlow { Triple(cursor.index, row.height.floatValue, focused) }.collectLatest { latestPrepare() }
     }
 
     MuiFocusBox(

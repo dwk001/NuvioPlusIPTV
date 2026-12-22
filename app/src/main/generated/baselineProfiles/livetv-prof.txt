@@ -20,3 +20,11 @@ Lcom/nuvio/tv/RemoteMotion*;
 HSPLcom/nuvio/tv/RemoteMotion*;->**(**)**
 Lcom/nuvio/tv/GpuWake*;
 HSPLcom/nuvio/tv/GpuWake*;->**(**)**
+Lorg/json/**;
+HSPLorg/json/**;->**(**)**
+Lcom/squareup/moshi/JsonReader*;
+HSPLcom/squareup/moshi/JsonReader*;->**(**)**
+Lcom/squareup/moshi/JsonUtf8Reader;
+HSPLcom/squareup/moshi/JsonUtf8Reader;->**(**)**
+Lokio/**;
+HSPLokio/**;->**(**)**

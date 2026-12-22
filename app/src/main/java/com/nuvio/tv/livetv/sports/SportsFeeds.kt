@@ -105,17 +105,17 @@ internal class SportsFeeds(
         return SportsReply.of(raw)
     }
 
-    fun teamsRaw(league: League): String =
-        if (OtherFeeds.handles(league.espnPath)) OtherFeeds.teams(league.espnPath!!) { get(it) }
-        else get("$ESPN${league.espnPath}/teams?limit=1000")
+    fun teamsRaw(league: League): SportsReply =
+        if (OtherFeeds.handles(league.espnPath)) SportsReply.of(OtherFeeds.teams(league.espnPath!!) { get(it) })
+        else reply("$ESPN${league.espnPath}/teams?limit=1000")
 
     /**
      * A team's season from ESPN: results and games to come (US sports), or, for football with
      * [fixtures], the games still to play (without it, the results so far).
      */
-    fun teamScheduleRaw(leaguePath: String, teamId: String, fixtures: Boolean): String =
-        if (OtherFeeds.handles(leaguePath)) { if (fixtures) "{}" else OtherFeeds.teamSchedule(leaguePath, teamId) { get(it) } }
-        else get("$ESPN$leaguePath/teams/$teamId/schedule" + if (fixtures) "?fixture=true" else "")
+    fun teamScheduleRaw(leaguePath: String, teamId: String, fixtures: Boolean): SportsReply =
+        if (OtherFeeds.handles(leaguePath)) SportsReply.of(if (fixtures) "{}" else OtherFeeds.teamSchedule(leaguePath, teamId) { get(it) })
+        else reply("$ESPN$leaguePath/teams/$teamId/schedule" + if (fixtures) "?fixture=true" else "")
 
     fun summary(league: League, espnId: String): List<ScoringPlay> = parseSummary(summaryJson(league, espnId))
 
@@ -128,11 +128,11 @@ internal class SportsFeeds(
     }
 
     /** A league table (ESPN's standings address, see [Standings.espnUrl]). */
-    fun standingsRaw(url: String): String {
+    fun standingsRaw(url: String): SportsReply {
         // HockeyTech and Minor League Baseball: their own tables, in ESPN's shape.
         val path = Regex("""/sports/(.+?)/standings""").find(url)?.groupValues?.get(1)
-        if (OtherFeeds.handles(path)) return OtherFeeds.standings(path!!) { get(it) } ?: throw java.io.IOException("no table")
-        return get(url)
+        if (OtherFeeds.handles(path)) return SportsReply.of(OtherFeeds.standings(path!!) { get(it) } ?: throw java.io.IOException("no table"))
+        return reply(url)
     }
 
     // ------------------------------------------------------------------ sporting-events.org
@@ -860,8 +860,8 @@ internal class SportsFeeds(
         private val CLOCK_FIRST = Regex("""^(\d{1,2}:\d{2}(?:\.\d)?)\s*-\s*(.+)$""")
         private val OFF_STATUS = Regex("POSTPONED|CANCEL|SUSPENDED|FORFEIT|ABANDON")
 
-        fun parseTeams(league: League, raw: String): List<TeamInfo> {
-            val teams = JSONObject(raw).optJSONArray("sports")?.optJSONObject(0)
+        fun parseTeams(league: League, reply: SportsReply): List<TeamInfo> {
+            val teams = reply.read(JsonSkim.TEAMS).optJSONArray("sports")?.optJSONObject(0)
                 ?.optJSONArray("leagues")?.optJSONObject(0)?.optJSONArray("teams") ?: return emptyList()
             return (0 until teams.length()).mapNotNull { i -> team(league, teams.optJSONObject(i)?.optJSONObject("team")) }
                 .filter { it.fullName.isNotBlank() }
@@ -899,8 +899,8 @@ internal class SportsFeeds(
          * A team's schedule from ESPN. Each game goes under its own competition when the feed
          * says which (a Champions League game in Arsenal's schedule), otherwise under [league].
          */
-        fun parseSchedule(league: League, raw: String): List<SportsEvent> {
-            val events = JSONObject(raw).optJSONArray("events") ?: return emptyList()
+        fun parseSchedule(league: League, reply: SportsReply): List<SportsEvent> {
+            val events = reply.read(JsonSkim.SCHEDULE).optJSONArray("events") ?: return emptyList()
             val prefix = league.espnPath?.substringBefore('/') ?: return emptyList()
             val out = ArrayList<SportsEvent>()
             for (i in 0 until events.length()) {
