@@ -226,8 +226,8 @@ internal fun MuiSportsScreen(
     val loading by vm.loading.collectAsStateWithLifecycle()
     val problem by vm.problem.collectAsStateWithLifecycle()
     val raw by vm.pageData.collectAsStateWithLifecycle()
-    val lastShown = remember { LastShown() }
-    val known = if (raw == null && knownNow.isEmpty()) lastShown.known else knownNow
+    val profile by vm.profile.collectAsStateWithLifecycle()
+    val known = if (raw == null && knownNow.isEmpty()) LastShown.known(profile) else knownNow
 
     // The past days (back to DAYS_BACK) can be picked too, as in the classic look.
     var day by rememberSaveable { mutableIntStateOf(0) }
@@ -267,14 +267,23 @@ internal fun MuiSportsScreen(
     val chip = chipSaved ?: if (follows.isEmpty) CHIP_ALL else CHIP_MINE
     val query = SportsPageQuery(day, chip, sportPick, null, leaguePick)
     LaunchedEffect(query) { vm.setPageQuery(query) }
-    val profile by vm.profile.collectAsStateWithLifecycle()
     // The view model keeps a few prepared pages; use this one, for this profile.
     val data = sportsPageFor(query, raw?.takeIf { it.profile == profile }?.let { it.pages[query] ?: it.current })
-        ?: if (raw == null) lastShown.page?.takeIf { it.query == query && lastShown.profile == profile } else null
-    androidx.compose.runtime.SideEffect {
-        lastShown.known = known
-        lastShown.page = data
-        lastShown.profile = profile
+        ?: if (raw == null) LastShown.page(query, profile) else null
+    androidx.compose.runtime.SideEffect { if (raw != null) LastShown.keep(known, data, profile) }
+
+    val pageFocus = remember { FocusRequester() }
+    var pageFocused by remember { mutableStateOf(false) }
+    val leftOn = rememberLeftOn { drawer?.id ?: if (pageFocused) ReturnCard.current.orEmpty() else null }
+    remember(leftOn) { leftOn.card.also { if (it != null && returnEvent == null) ReturnCard.id = it } }
+    LaunchedEffect(leftOn) {
+        if (leftOn.place == null || returnEvent != null) return@LaunchedEffect
+        // The card takes the highlight back once its row is there. Whatever has it by then keeps it.
+        if (leftOn.card != null) kotlinx.coroutines.withTimeoutOrNull(RETURN_WAIT_MS) {
+            androidx.compose.runtime.snapshotFlow { pageFocused }.first { it }
+        } else androidx.compose.runtime.withFrameNanos { }
+        if (ReturnCard.id == leftOn.card) ReturnCard.id = null
+        if (!pageFocused) runCatching { pageFocus.requestFocus() }
     }
 
     DisposableEffect(Unit) {
@@ -473,6 +482,7 @@ internal fun MuiSportsScreen(
             }
             // While a drawer (or the follow list) is open nothing on the page behind can take focus, however focus got lost.
             .focusProperties { enter = { if (drawer != null || followOpen) FocusRequester.Cancel else FocusRequester.Default } }
+            .focusRequester(pageFocus).onFocusChanged { pageFocused = it.hasFocus }
             .focusGroup()) {
           // While a game's drawer is open the page behind it stays in place (and comes back as it was), seen
           // through a soft dark veil (see MuiMatchDrawer) so the drawer reads as the thing in front.
@@ -1389,7 +1399,7 @@ private fun Sections(
                         MuiGameStrip(rowKey, list, cursor, opener, dates, use24h, hideScores, matches, reminders, null, artwork,
                             modifier = Modifier.glowRoom().trackSportsRow(rowKey).muiBackRow {
                                 if (cursor.index == 0) false else { cursor.index = 0; cursor.id = list.firstOrNull()?.id; true }
-                            },
+                            }.onFocusChanged { ReturnCard.focus(rowKey, it.hasFocus) { cursor.id } },
                             hideEarlier = false, onFocused = { spotId.value = it.id }, onHold = onHold, onOpen = onOpen)
                     } else GameRowScroll { pad ->
                     LazyRow(Modifier.glowRoom().trackSportsRow(rowKey).sportsGameRowFocus().muiBackRow(), state = rowState, horizontalArrangement = Arrangement.spacedBy(CARD_GAP), contentPadding = pad) {
@@ -1398,7 +1408,10 @@ private fun Sections(
                             RegisterGame(rowKey, rowState, i, opener)
                             ReturnFocusTo(ev.id, opener)
                             MuiMatchCard(ev, dates, use24h, hideScores, channelNameOf(matches, ev), rowArtwork = artwork, moreChannels = moreChannelsOf(matches, ev),
-                                showArt = visibleCardArtwork(rowState, i), rowDetails = details, modifier = Modifier.width(CARD_W).stopAtSportsRowEnd(i == list.lastIndex).onFocusChanged { if (it.hasFocus) spotId.value = ev.id }, reminded = ev.id in reminders,
+                                showArt = visibleCardArtwork(rowState, i), rowDetails = details, modifier = Modifier.width(CARD_W).stopAtSportsRowEnd(i == list.lastIndex).onFocusChanged {
+                                    if (it.hasFocus) spotId.value = ev.id
+                                    ReturnCard.focus(ev.id, it.hasFocus) { ev.id }
+                                }, reminded = ev.id in reminders,
                                 requester = opener, onLong = onHold?.let { h -> { h(ev, opener) } }) { onOpen(ev, opener) }
                         }
                     }
@@ -1822,7 +1835,10 @@ private fun MyRows(
     // Board 19: the game the highlight is on, big, with its table beside it. Starts on the first live or next game.
     val firstGame = remember(page) { page?.heroes?.firstOrNull() ?: page?.rows?.firstNotNullOfOrNull { r -> r.events.getOrNull(r.startAt(now)) } }
     val spotId = remember { mutableStateOf<String?>(null) }
-    fun Modifier.spotOn(ev: SportsEvent): Modifier = this.onFocusChanged { if (it.hasFocus) spotId.value = ev.id }
+    fun Modifier.spotOn(ev: SportsEvent): Modifier = this.onFocusChanged {
+        if (it.hasFocus) spotId.value = ev.id
+        ReturnCard.focus(ev.id, it.hasFocus) { ev.id }
+    }
     // The game playing in the video window says so on its card.
     val current = window.takeIf { videoOn }
     val playingId = current?.eventId
@@ -1880,7 +1896,7 @@ private fun MyRows(
                         MuiGameStrip("hero", page.heroes, cursor, opener, dates, use24h, hideScores, matches, reminders, playingId, artwork,
                             modifier = Modifier.glowRoom().trackSportsRow("hero").muiBackRow {
                                 if (cursor.index == 0) false else { cursor.index = 0; cursor.id = page.heroes.firstOrNull()?.id; true }
-                            },
+                            }.onFocusChanged { ReturnCard.focus("hero", it.hasFocus) { cursor.id } },
                             hideEarlier = false, onFocused = { spotId.value = it.id }, onHold = onHold, onOpen = onOpen)
                     } else LiveTodayRow(page.heroes, heroState) { ev, opener, index ->
                         RegisterGame("hero", heroState, index, opener)
@@ -1947,7 +1963,11 @@ private fun MyRows(
                             modifier = Modifier.glowRoom().trackSportsRow(row.key).muiBackRow {
                                 if (cursor.index == start || start !in row.events.indices) false
                                 else { cursor.index = start; cursor.id = row.events[start].id; true }
-                            }.onFocusChanged { rowFocused = it.hasFocus; if (it.hasFocus) browsed = true },
+                            }.onFocusChanged {
+                                rowFocused = it.hasFocus
+                                if (it.hasFocus) browsed = true
+                                ReturnCard.focus(row.key, it.hasFocus) { cursor.id }
+                            },
                             hideEarlier = true, onFocused = { spotId.value = it.id }, onHold = onHold, onOpen = onOpen)
                         EarlierGamesArrows(cursor)
                     }
@@ -2424,16 +2444,65 @@ internal fun MatchCardLeagueMark(
 
 /**
  * The page as it was last on screen. Its lists are let go of a few seconds after the app is left, and made again on the
- * way back; until they are, the page stays as it was instead of dropping to "Loading" and losing the highlight.
+ * way back; until they are, the page stays as it was instead of dropping to "Loading" and losing the highlight. Kept
+ * outside the page, because Android may also close the whole screen while the TV is elsewhere (see [rememberLeftOn]).
  */
-private class LastShown {
-    var known: List<SportsEvent> = emptyList()
-    var page: com.nuvio.tv.livetv.sports.SportsPageData? = null
-    var profile: Any? = null
+private object LastShown {
+    private var known: List<SportsEvent> = emptyList()
+    private var page: com.nuvio.tv.livetv.sports.SportsPageData? = null
+    private var profile: Any? = null
+
+    fun keep(known: List<SportsEvent>, page: com.nuvio.tv.livetv.sports.SportsPageData?, profile: Any?) {
+        this.known = known
+        this.page = page
+        this.profile = profile
+    }
+
+    fun known(profile: Any?): List<SportsEvent> = if (this.profile == profile) known else emptyList()
+    fun page(query: SportsPageQuery, profile: Any?): com.nuvio.tv.livetv.sports.SportsPageData? =
+        page?.takeIf { it.query == query && this.profile == profile }
 }
 
-/** The game whose card had the highlight when a video was opened from Sports; the card gets it back when Sports returns. */
-private object ReturnCard { @Volatile var id: String? = null }
+/**
+ * The game whose card had the highlight when a video was opened from Sports, or when Android closed the screen; the card
+ * gets it back when Sports returns.
+ */
+private object ReturnCard {
+    @Volatile var id: String? = null
+
+    private var place: Any? = null
+    private var game: () -> String? = { null }
+
+    /** The game whose card has the highlight now. */
+    val current: String? get() = if (place != null) game() else null
+
+    /** A card, or a row drawn as one, got or lost the highlight. */
+    fun focus(place: Any, focused: Boolean, game: () -> String?) {
+        if (focused) { this.place = place; this.game = game } else if (this.place == place) this.place = null
+    }
+}
+
+/** What had the highlight when Android closed the screen: a game's card, or ("") something else on the page. */
+private class LeftOn(val place: String?) {
+    val card: String? get() = place?.ifEmpty { null }
+}
+
+/**
+ * Android closes an app's screen while another app is in front when memory runs short (always, with the developer option
+ * "Don't keep activities"). On the way back the page is built anew, scrolled as it was but with nothing highlighted, so
+ * [highlighted] is saved with the screen. Going to another of the app's own pages saves nothing: they hand it over themselves.
+ */
+@Composable
+private fun rememberLeftOn(highlighted: () -> String?): LeftOn {
+    val screen = (androidx.compose.ui.platform.LocalContext.current as? com.nuvio.tv.MainActivity)?.lifecycle
+    return rememberSaveable(saver = androidx.compose.runtime.saveable.Saver<LeftOn, String>(
+        save = { if (screen?.currentState?.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) == false) highlighted() else null },
+        restore = { LeftOn(it) },
+    )) { LeftOn(null) }
+}
+
+/** How long a card may take to come back before the highlight goes to the top of the page instead. */
+private const val RETURN_WAIT_MS = 6_000L
 
 /** Put inside a game card's slot: if this is the card the person came back from, it takes the highlight again. */
 @Composable

@@ -28,3 +28,13 @@ Lcom/squareup/moshi/JsonUtf8Reader;
 HSPLcom/squareup/moshi/JsonUtf8Reader;->**(**)**
 Lokio/**;
 HSPLokio/**;->**(**)**
+Lcom/nuvio/tv/MainActivity*;
+HSPLcom/nuvio/tv/MainActivity*;->**(**)**
+Lcom/nuvio/tv/ui/screens/home/**;
+HSPLcom/nuvio/tv/ui/screens/home/**;->**(**)**
+Lcom/nuvio/tv/ui/screens/ambient/**;
+HSPLcom/nuvio/tv/ui/screens/ambient/**;->**(**)**
+Lcom/nuvio/tv/settings/sharing/**;
+HSPLcom/nuvio/tv/settings/sharing/**;->**(**)**
+Lcom/nuvio/tv/core/image/**;
+HSPLcom/nuvio/tv/core/image/**;->**(**)**
