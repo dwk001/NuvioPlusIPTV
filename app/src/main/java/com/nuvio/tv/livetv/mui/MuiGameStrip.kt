@@ -143,7 +143,7 @@ private class Arrivals {
 /** Everything one card shows, worked out without composing anything. Equal when nothing on it changed. */
 private data class StripCard(
     val ev: SportsEvent, val league: League?, val sides: List<Side>, val two: Boolean, val crests: Boolean,
-    val caption: String, val badge: String?, val day: String?, val tag: String?, val more: Int,
+    val caption: String, val badge: String?, val spread: SpreadText?, val day: String?, val tag: String?, val more: Int,
     val reminded: Boolean, val playing: Boolean,
 )
 
@@ -226,7 +226,8 @@ internal fun MuiGameStrip(
     val captionH = with(density) { text("Ag", 16, white, cardW, strong = true).size.height.toDp() }
     val captionBlock = 8.dp + captionH + 4.dp + 20.dp
 
-    val cards = remember(events, matches, reminders, playingId, hideScores, use24h, dates) { HashMap<String, StripCard>() }
+    val spreads = LocalSpreads.current
+    val cards = remember(events, matches, reminders, playingId, hideScores, use24h, dates, spreads) { HashMap<String, StripCard>() }
     fun makeCard(ev: SportsEvent): StripCard {
         val league = SportsCatalog.league(ev.leagueId)
         val sport = league?.sport ?: Sport.OTHER
@@ -243,6 +244,7 @@ internal fun MuiGameStrip(
             caption = if (two) "${sides[0].team.name} ${if (sport.homeFirst) "vs" else "at"} ${sides[1].team.name}" else ev.title,
             badge = finishedCardScore(ev.state, sides, hideScores)
                 ?: if (ev.state != GameState.LIVE && !midnight) startLabel(context, ev, use24h) else null,
+            spread = spreads?.of(ev, hideScores),
             day = dates.label(ev.startMs, midnight),
             tag = channels?.firstOrNull()?.channel?.name?.let { shortChannelName(it) },
             more = ((channels?.size ?: 0) - 1).coerceAtLeast(0),
@@ -251,6 +253,13 @@ internal fun MuiGameStrip(
         )
     }
     fun cardAt(i: Int): StripCard = events[i].let { ev -> cards.getOrPut(ev.id) { makeCard(ev) } }
+    // The started games on screen and one beyond: the lines they closed at.
+    val spreadsOn = spreads != null
+    LaunchedEffect(events, spreadsOn) {
+        if (spreadsOn) snapshotFlow { cursor.index }.collectLatest { index ->
+            events.subList((index - 1).coerceIn(0, events.lastIndex), minOf(events.size, index + 6)).forEach { SportsSpreads.want(it) }
+        }
+    }
 
     val graphics = LocalGraphicsContext.current
     val shelf = artwork.shelf
@@ -478,9 +487,16 @@ internal fun MuiGameStrip(
         if (card.playing) chip(playingText, accent, onAccent, inset, inset, px8, px2)
         else if (card.ev.state == GameState.LIVE) chip("LIVE", Color(0xAD000000), Color(0xFFE0262D), inset, inset, 9.dp.toPx(), px2)
         else if (card.badge != null) chip(card.badge, Color(0xAD000000), Color.White, inset, inset, px8, px2)
+        // Across from the time; the bell goes under it.
+        var bellTop = inset
+        card.spread?.let {
+            val label = text(it.short, 12, it.color, cardW)
+            chip(it.short, Color(0xAD000000), it.color, cardW - inset - label.size.width - 2 * px8, inset, px8, px2)
+            bellTop += label.size.height + 2 * px2 + 4.dp.toPx()
+        }
         if (card.reminded && bell != null) {
             val side = h * 0.14f
-            translate(cardW - inset - side, inset) { with(bell) { draw(Size(side, side), colorFilter = ColorFilter.tint(Color.White)) } }
+            translate(cardW - inset - side, bellTop) { with(bell) { draw(Size(side, side), colorFilter = ColorFilter.tint(Color.White)) } }
         }
         if (league != null) {
             val badge = knownLeagueBadge(league.id)?.let { artwork.badges.slot(it, markPx).image }

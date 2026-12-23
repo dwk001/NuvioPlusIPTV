@@ -396,6 +396,8 @@ data class SportsSettings(
     val plainGameRows: Boolean = false,
     /** Moving between games goes in one step instead of sliding. */
     val jumpBetweenCards: Boolean = false,
+    /** The betting line on game cards and game pages ("KC -3.5", see [SportsSpreads]). */
+    val showSpread: Boolean = false,
     /** The look of the match cards: "gradient" (the default), "split", "ghost" or "studio". */
     val cardDesign: String = "gradient",
     /** Which logo source is tried first: "auto", "tsdb", "footballlogos", "sdv" or "espn". The others stay fallbacks. */
@@ -456,6 +458,7 @@ data class SportsSettings(
         .put("videoWindow", videoWindow)
         .put("plainGameRows", plainGameRows)
         .put("jumpBetweenCards", jumpBetweenCards)
+        .put("showSpread", showSpread)
         .put("cardDesign", cardDesign)
         .put("logoProvider", logoProvider)
         .put("hiddenLeagues", JSONArray(hiddenLeagues.toList()))
@@ -503,6 +506,7 @@ data class SportsSettings(
                     videoWindow = o.optBoolean("videoWindow", d.videoWindow),
                     plainGameRows = o.optBoolean("plainGameRows", d.plainGameRows),
                     jumpBetweenCards = o.optBoolean("jumpBetweenCards", d.jumpBetweenCards),
+                    showSpread = o.optBoolean("showSpread", d.showSpread),
                     cardDesign = o.optString("cardDesign", d.cardDesign).ifBlank { d.cardDesign },
                     logoProvider = o.optString("logoProvider", d.logoProvider).ifBlank { d.logoProvider },
                     hiddenLeagues = o.optJSONArray("hiddenLeagues").strings().toSet(),

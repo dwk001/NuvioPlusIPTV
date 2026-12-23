@@ -197,7 +197,8 @@ internal fun PanelScoreBand(ev: SportsEvent, now: Long, use24h: Boolean, hideSco
                 ).joinToString(" · ").uppercase(Locale.getDefault())
                 else -> cornerStatus(ctx, ev, use24h, hideScores).uppercase(Locale.getDefault())
             }
-            if (status.isNotBlank()) MuiText(status, size = 12, weight = FontWeight.Bold, color = if (ev.state == GameState.LIVE) Color(0xFFFFB3B5) else Color(0xFFCFD5DF))
+            val line = listOf(status, rememberSpread(ev, hideScores)?.words(ctx, ev.state == GameState.POST)).filter { !it.isNullOrBlank() }.joinToString(" · ")
+            if (line.isNotEmpty()) MuiText(line, size = 12, weight = FontWeight.Bold, color = if (ev.state == GameState.LIVE) Color(0xFFFFB3B5) else Color(0xFFCFD5DF))
             when {
                 !two -> MuiText(ev.title, size = 18, strong = true, maxLines = 2)
                 ev.hasScore && !hideScores -> MuiText("${sides[0].score} – ${sides[1].score}", size = 32, weight = FontWeight.Black)
