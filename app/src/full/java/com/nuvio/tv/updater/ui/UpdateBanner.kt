@@ -104,7 +104,8 @@ internal fun UpdateBanner(
         )
         state.isDownloading -> stringResource(R.string.update_preparing_download)
         // An optimized install closes the app with no installer screen left up, which reads as a crash unless said.
-        state.downloadedApkPath != null && state.optimizeDuringInstall && state.optimizeDuringInstallSupported ->
+        state.downloadedApkPath != null &&
+            (state.installDirectly || (state.optimizeDuringInstall && state.optimizeDuringInstallSupported)) ->
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 stringResource(R.string.update_ready_closes_and_reopens)
             } else {

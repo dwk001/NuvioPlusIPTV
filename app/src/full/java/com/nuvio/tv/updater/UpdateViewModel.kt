@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import android.text.format.Formatter
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -50,6 +51,8 @@ data class UpdateUiState(
     val optimizeDuringInstallSupported: Boolean = ApkInstaller.supportsDexMetadata,
     /** Asks before the first optimized install since the setting was turned on, as the app closes with nothing on screen. */
     val showOptimizedInstallNotice: Boolean = false,
+    /** The downloaded update skips the system installer screen, as space is short or that screen was tried already. */
+    val installDirectly: Boolean = false,
     /** Release installed automatically since the last launch, shown in the banner until dismissed. */
     val installedUpdate: AppUpdate? = null
 )
@@ -66,6 +69,10 @@ class UpdateViewModel @Inject constructor(
     val uiState: StateFlow<UpdateUiState> = _uiState.asStateFlow()
     private var updateCheckJob: Job? = null
     private var downloadJob: Job? = null
+
+    // Measured before the install, as a session that failed still holds its copy of the APK for a moment.
+    @Volatile
+    private var missingInstallBytes = 0L
 
     init {
         viewModelScope.launch {
@@ -89,6 +96,9 @@ class UpdateViewModel @Inject constructor(
             if (enabled && !BuildConfig.IS_DEBUG_BUILD) {
                 checkForUpdates(force = false, showNoUpdateFeedback = false)
             }
+        }
+        viewModelScope.launch {
+            UpdateInstallResultReceiver.outOfSpace.collect { showNotEnoughSpace() }
         }
     }
 
@@ -119,6 +129,7 @@ class UpdateViewModel @Inject constructor(
                     val remoteNewer = downloadStore.isNewer(update.tag) ||
                         (force && channel == UpdateChannel.STABLE && update.returnsToStable)
                     val downloadedFile = if (remoteNewer) downloadStore.downloadedFileFor(update) else null
+                    val spaceIsShort = downloadedFile != null && isTooTightForSystemInstaller(downloadedFile)
                     // The release just installed carries the notes the "updated" banner can show.
                     val installedUpdate = _uiState.value.installedUpdate?.let { installed ->
                         if (installed.tag == update.tag) update else installed
@@ -143,6 +154,8 @@ class UpdateViewModel @Inject constructor(
                             downloadProgress = null,
                             downloadedApkPath = downloadedFile?.absolutePath
                                 ?: state.downloadedApkPath.takeIf { remoteNewer && state.update?.tag == update.tag },
+                            installDirectly = spaceIsShort ||
+                                (state.installDirectly && state.update?.tag == update.tag),
                             showBanner = shouldShow || installedUpdate != null,
                             installedUpdate = installedUpdate,
                             showUnknownSourcesDialog = false,
@@ -294,11 +307,13 @@ class UpdateViewModel @Inject constructor(
             if (_uiState.value.update != update) return@launch
             result
                 .onSuccess { file ->
+                    val spaceIsShort = isTooTightForSystemInstaller(file)
                     _uiState.update {
                         it.copy(
                             isDownloading = false,
                             downloadProgress = null,
                             downloadedApkPath = file.absolutePath,
+                            installDirectly = spaceIsShort,
                             errorMessage = null
                         )
                     }
@@ -310,7 +325,11 @@ class UpdateViewModel @Inject constructor(
                             isDownloading = false,
                             downloadProgress = null,
                             downloadedApkPath = null,
-                            errorMessage = error.message ?: context.getString(R.string.update_error_download_failed),
+                            errorMessage = if (UpdateInstallSpace.isDiskFull(error)) {
+                                notEnoughSpaceMessage(UpdateInstallSpace.neededToDownload(update.assetSizeBytes))
+                            } else {
+                                error.message ?: context.getString(R.string.update_error_download_failed)
+                            },
                             showBanner = true
                         )
                     }
@@ -336,26 +355,55 @@ class UpdateViewModel @Inject constructor(
             return
         }
 
-        _uiState.update { it.copy(showUnknownSourcesDialog = false) }
+        _uiState.update { it.copy(showUnknownSourcesDialog = false, errorMessage = null) }
         // Without dex metadata a session install gains nothing over the system installer, whose screen stays up
         // while the app is closed for the install and offers to open it again.
         val useSystemInstaller = !ApkInstaller.supportsDexMetadata || !_uiState.value.optimizeDuringInstall
         viewModelScope.launch(Dispatchers.IO) {
+            if (_uiState.value.installDirectly || isTooTightForSystemInstaller(apkFile)) {
+                installDirectly(apkFile)
+                return@launch
+            }
             if (useSystemInstaller) {
                 launchSystemInstaller(apkFile)
+                // Still here at the next press means that screen did not work, so that press goes around it.
+                _uiState.update { it.copy(installDirectly = true) }
                 return@launch
             }
             if (!updatePreferences.optimizedInstallNoticeShown.first()) {
                 _uiState.update { it.copy(showOptimizedInstallNotice = true) }
                 return@launch
             }
-            runCatching { ApkInstaller.install(context, apkFile, background = false) }
-                .onFailure {
+            installDirectly(apkFile)
+        }
+    }
+
+    private fun installDirectly(apkFile: File) {
+        val space = UpdateInstallSpace.measure(context, apkFile)
+        missingInstallBytes = space.shortfall
+        runCatching { ApkInstaller.install(context, apkFile, background = false) }
+            .onFailure {
+                if (!space.fitsSession || UpdateInstallSpace.isDiskFull(it)) {
+                    Log.w(TAG, "Not enough space for the update", it)
+                    showNotEnoughSpace()
+                } else {
                     Log.w(TAG, "Session install failed, falling back to the system installer", it)
                     launchSystemInstaller(apkFile)
                 }
-        }
+            }
     }
+
+    private suspend fun isTooTightForSystemInstaller(apkFile: File): Boolean = withContext(Dispatchers.IO) {
+        !UpdateInstallSpace.measure(context, apkFile).fitsSystemInstaller
+    }
+
+    private fun showNotEnoughSpace() {
+        val message = notEnoughSpaceMessage(missingInstallBytes)
+        _uiState.update { it.copy(errorMessage = message, showBanner = true) }
+    }
+
+    private fun notEnoughSpaceMessage(missingBytes: Long): String =
+        context.getString(R.string.update_error_no_space, Formatter.formatShortFileSize(context, missingBytes))
 
     fun confirmOptimizedInstall() {
         _uiState.update { it.copy(showOptimizedInstallNotice = false) }

@@ -8,14 +8,16 @@ import android.content.pm.PackageInstaller
 import android.os.Build
 import android.util.Log
 import java.io.File
+import kotlinx.coroutines.flow.MutableSharedFlow
 
 private const val TAG = "UpdateInstall"
 
 /**
  * Receives the outcome of an update install session. A confirmation request is shown only for installs the user
  * started; a background install that still needs confirmation is dropped and the downloaded APK waits for the banner.
- * A failed session is retried without dex metadata, then falls back to the system installer screen. A session the
- * user declined, or that was abandoned on purpose, is left alone so the user is not asked again.
+ * A failed session is retried without dex metadata, then falls back to the system installer screen, unless the device
+ * is out of space. A session the user declined, or that was abandoned on purpose, is left alone so the user is not
+ * asked again.
  */
 class UpdateInstallResultReceiver : BroadcastReceiver() {
 
@@ -45,6 +47,11 @@ class UpdateInstallResultReceiver : BroadcastReceiver() {
                 }
             }
             PackageInstaller.STATUS_FAILURE_ABORTED -> UpdateRelaunchReceiver.cancelReopen(context)
+            // Every other way to install needs at least as much space, so the user is told instead.
+            PackageInstaller.STATUS_FAILURE_STORAGE -> {
+                UpdateRelaunchReceiver.cancelReopen(context)
+                if (!background) outOfSpace.tryEmit(Unit)
+            }
             else -> {
                 UpdateRelaunchReceiver.cancelReopen(context)
                 retryAfterFailure(context, apkFile, background, withDexMetadata)
@@ -74,6 +81,9 @@ class UpdateInstallResultReceiver : BroadcastReceiver() {
         private const val EXTRA_APK_PATH = "com.nuvio.tv.updater.APK_PATH"
         private const val EXTRA_BACKGROUND = "com.nuvio.tv.updater.BACKGROUND"
         private const val EXTRA_WITH_DEX_METADATA = "com.nuvio.tv.updater.WITH_DEX_METADATA"
+
+        /** Signals that Android turned down an update the user started for lack of space. */
+        internal val outOfSpace = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
         fun statusReceiver(
             context: Context,
