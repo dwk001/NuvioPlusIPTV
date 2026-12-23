@@ -70,6 +70,10 @@ class UpdateViewModel @Inject constructor(
     private var updateCheckJob: Job? = null
     private var downloadJob: Job? = null
 
+    // Measured before the install, as a session that failed still holds its copy of the APK for a moment.
+    @Volatile
+    private var missingInstallBytes = 0L
+
     init {
         viewModelScope.launch {
             val enabled = updatePreferences.updateBannerEnabled.first()
@@ -93,8 +97,8 @@ class UpdateViewModel @Inject constructor(
                 checkForUpdates(force = false, showNoUpdateFeedback = false)
             }
         }
-        viewModelScope.launch(Dispatchers.IO) {
-            UpdateInstallResultReceiver.outOfSpace.collect { showNotEnoughSpace(it) }
+        viewModelScope.launch {
+            UpdateInstallResultReceiver.outOfSpace.collect { showNotEnoughSpace() }
         }
     }
 
@@ -375,11 +379,13 @@ class UpdateViewModel @Inject constructor(
     }
 
     private fun installDirectly(apkFile: File) {
+        val space = UpdateInstallSpace.measure(context, apkFile)
+        missingInstallBytes = space.shortfall
         runCatching { ApkInstaller.install(context, apkFile, background = false) }
             .onFailure {
-                if (!UpdateInstallSpace.measure(context, apkFile).fitsSession) {
+                if (!space.fitsSession || UpdateInstallSpace.isDiskFull(it)) {
                     Log.w(TAG, "Not enough space for the update", it)
-                    showNotEnoughSpace(apkFile)
+                    showNotEnoughSpace()
                 } else {
                     Log.w(TAG, "Session install failed, falling back to the system installer", it)
                     launchSystemInstaller(apkFile)
@@ -391,8 +397,8 @@ class UpdateViewModel @Inject constructor(
         !UpdateInstallSpace.measure(context, apkFile).fitsSystemInstaller
     }
 
-    private fun showNotEnoughSpace(apkFile: File) {
-        val message = notEnoughSpaceMessage(UpdateInstallSpace.measure(context, apkFile).shortfall)
+    private fun showNotEnoughSpace() {
+        val message = notEnoughSpaceMessage(missingInstallBytes)
         _uiState.update { it.copy(errorMessage = message, showBanner = true) }
     }
 

@@ -18,14 +18,18 @@ internal object UpdateInstallSpace {
     private const val MIN_SHORTFALL_BYTES = 100L * 1024 * 1024
 
     /**
+     * Android refuses an install unless the whole installed size still fits after the APK was copied in, so the APK
+     * counts twice for a session and a third time for the system installer screen.
+     *
      * @property free bytes that can be written right now
      * @property allocatable bytes Android can offer an install, with clearable caches counted and its reserve left out
      * @property installed bytes the new version takes beside the old one, which stays until the install is done
      */
     data class Space(val free: Long, val allocatable: Long, val apk: Long, val installed: Long) {
-        val fitsSystemInstaller: Boolean get() = free >= apk && allocatable >= apk + installed
-        val fitsSession: Boolean get() = allocatable >= installed
-        val shortfall: Long get() = maxOf(installed - allocatable, MIN_SHORTFALL_BYTES)
+        val fitsSystemInstaller: Boolean get() = free >= apk && allocatable >= apk + neededBySession
+        val fitsSession: Boolean get() = allocatable >= neededBySession
+        val shortfall: Long get() = maxOf(neededBySession - allocatable, MIN_SHORTFALL_BYTES)
+        private val neededBySession: Long get() = apk + installed
     }
 
     /** Reads the disk and [apkFile], so call it off the main thread. */
@@ -59,8 +63,8 @@ internal object UpdateInstallSpace {
         return apkFile.length() + unpacked
     }
 
-    /** Room for a download that ran out of space and for installing it: about four times the APK, going by our releases. */
-    fun neededToDownload(apkBytes: Long?): Long = maxOf((apkBytes ?: 0L) * 4, MIN_SHORTFALL_BYTES)
+    /** Room for a download that ran out of space and for installing it: about five times the APK, going by our releases. */
+    fun neededToDownload(apkBytes: Long?): Long = maxOf((apkBytes ?: 0L) * 5, MIN_SHORTFALL_BYTES)
 
     fun isDiskFull(error: Throwable): Boolean =
         generateSequence(error) { it.cause }.any { it is ErrnoException && it.errno == OsConstants.ENOSPC }

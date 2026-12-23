@@ -29,7 +29,7 @@ class UpdateInstallSpaceTest {
 
     @Test
     fun `no room for the installer's own copy still leaves the direct install`() {
-        val space = space(free = 420, allocatable = 400)
+        val space = space(free = 800, allocatable = 500)
         assertFalse(space.fitsSystemInstaller)
         assertTrue(space.fitsSession)
     }
@@ -47,12 +47,12 @@ class UpdateInstallSpaceTest {
         val space = space(free = 150, allocatable = 100)
         assertFalse(space.fitsSystemInstaller)
         assertFalse(space.fitsSession)
-        assertEquals(212 * mb, space.shortfall)
+        assertEquals(331 * mb, space.shortfall)
     }
 
     @Test
     fun `an install Android refused although it seemed to fit still asks for a useful amount`() {
-        assertEquals(100 * mb, space(free = 900, allocatable = 800).shortfall)
+        assertEquals(100 * mb, space(free = 1_100, allocatable = 800).shortfall)
     }
 
     @Test

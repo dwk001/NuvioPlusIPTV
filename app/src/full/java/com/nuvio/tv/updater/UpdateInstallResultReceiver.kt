@@ -50,7 +50,7 @@ class UpdateInstallResultReceiver : BroadcastReceiver() {
             // Every other way to install needs at least as much space, so the user is told instead.
             PackageInstaller.STATUS_FAILURE_STORAGE -> {
                 UpdateRelaunchReceiver.cancelReopen(context)
-                if (!background && apkFile != null) outOfSpace.tryEmit(apkFile)
+                if (!background) outOfSpace.tryEmit(Unit)
             }
             else -> {
                 UpdateRelaunchReceiver.cancelReopen(context)
@@ -82,8 +82,8 @@ class UpdateInstallResultReceiver : BroadcastReceiver() {
         private const val EXTRA_BACKGROUND = "com.nuvio.tv.updater.BACKGROUND"
         private const val EXTRA_WITH_DEX_METADATA = "com.nuvio.tv.updater.WITH_DEX_METADATA"
 
-        /** Updates the user started that Android turned down for lack of space. */
-        internal val outOfSpace = MutableSharedFlow<File>(extraBufferCapacity = 1)
+        /** Signals that Android turned down an update the user started for lack of space. */
+        internal val outOfSpace = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
         fun statusReceiver(
             context: Context,
