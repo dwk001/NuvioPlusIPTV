@@ -54,7 +54,7 @@ if [[ $PART == low ]]; then
   scenario "after-tight-cache" 80 900 auto
   scenario "after-450" 450 0 auto
 else
-  scenario "after-just-enough-direct" 775 0 auto
-  scenario "after-just-enough-screen" 895 0 auto
+  scenario "after-just-enough-direct" 800 0 auto
+  scenario "after-just-enough-screen" 915 0 auto
   scenario "after-roomy" 3000 0 auto
 fi

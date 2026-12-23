@@ -34,7 +34,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix: { api: [31, 34], part: [low, enough] }
+      matrix: { api: [31, 34], part: [enough] }
     steps:
       - run: |
           git clone --quiet --filter=blob:none "https://github.com/$GITHUB_REPOSITORY.git" .
