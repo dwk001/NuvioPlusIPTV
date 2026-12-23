@@ -1923,7 +1923,23 @@ class SportsRepository @Inject constructor(
     private val spreadsFile: File get() = File(dir, "spreads.json")
     @Volatile private var spreadsSaved: Map<String, SportsSpreads.Line>? = null
 
-    /** The spreads outlive a restart: ESPN no longer has one once its game has started. */
+    /** Games on screen without their line (only asked for with Point Spread on, see [SportsSpreads.want]). */
+    private val spreadLookup = SportsSpreadLookup(
+        scope,
+        still = { withContext(Dispatchers.Main) { com.nuvio.tv.RemoteMotion.awaitIdle() } },
+        learned = { saveSpreads() },
+    ) { game ->
+        val league = SportsCatalog.league(game.leagueId)
+        val id = game.espnId
+        if (league == null || id == null) null else feeds.gameOdds(league, id)?.let { SportsSpreads.readOdds(it, game) }
+    }
+
+    init {
+        scope.launch { SportsSpreads.wanted.collect { spreadLookup.want(it) } }
+    }
+
+    /** The spreads outlive a restart, so a game's line from before its start is still there during it. */
+    @Synchronized
     private fun saveSpreads() {
         val lines = SportsSpreads.lines.value
         if (lines === spreadsSaved) return

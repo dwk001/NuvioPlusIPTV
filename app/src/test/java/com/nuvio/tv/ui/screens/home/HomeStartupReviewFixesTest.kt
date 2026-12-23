@@ -96,9 +96,7 @@ class HomeStartupReviewFixesTest {
     private val created = mutableListOf<HomeViewModel>()
 
     @After
-    fun tearDown() = runBlocking {
-        cancelViewModels()
-    }
+    fun tearDown() = cancelViewModels()
 
     // region Startup flush hold and throttled publishing
 
@@ -824,7 +822,12 @@ class HomeStartupReviewFixesTest {
         }
     }
 
-    private suspend fun cancelViewModels() {
+    /**
+     * Blocks instead of suspending. Some of a view model's work is on real background threads, and an unconfined test
+     * goes on with whichever of them ends last: its next round then ran beside the test's own clock, and now and then
+     * looked before that had done the work due.
+     */
+    private fun cancelViewModels() = runBlocking {
         created.forEach { it.viewModelScope.coroutineContext[Job]?.cancelAndJoin() }
         created.clear()
     }

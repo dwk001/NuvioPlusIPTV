@@ -243,7 +243,7 @@ private fun SpotlightDetails(
             val first = stringResource(R.string.msp_on_channel, shortChannelName(mine[0].channel.name))
             if (mine.size > 1) "$first · " + stringResource(R.string.iptv_sports_network_plus_more, mine.size - 1) else first
         } else ev.broadcasts.joinToString(" · ")
-        val line = listOf(LocalSpreads.current.of(ev), where).filter { !it.isNullOrBlank() }.joinToString(" · ")
+        val line = listOf(rememberSpread(ev, hideScores)?.words(ctx, ev.state == GameState.POST), where).filter { !it.isNullOrBlank() }.joinToString(" · ")
         if (line.isNotEmpty()) MuiText(line, size = 14, color = Color(0xFFCFD5DF), maxLines = 1)
     }
 }
@@ -350,9 +350,10 @@ internal fun MuiMyNowPlaying(
                     Column(Modifier.weight(1f)) {
                         val title = if (sides.size == 2) "${sides[0].team.name} ${if (sport.homeFirst) "vs" else "at"} ${sides[1].team.name}" else ev.title
                         MuiText(title, size = 19, strong = true, maxLines = 1)
+                        val spread = rememberSpread(ev, hideScores)?.words(ctx, ev.state == GameState.POST)
                         if (channelName != null) {
                             val q = match?.quality
-                            MuiText(stringResource(R.string.msp_on_channel, shortChannelName(channelName)) + (q?.let { " · $it" } ?: "") + (LocalSpreads.current.of(ev)?.let { " · $it" } ?: ""), size = 13, color = Color(0xFFCFD5DF), maxLines = 1)
+                            MuiText(stringResource(R.string.msp_on_channel, shortChannelName(channelName)) + (q?.let { " · $it" } ?: "") + (spread?.let { " · $it" } ?: ""), size = 13, color = Color(0xFFCFD5DF), maxLines = 1)
                         }
                     }
                 }
