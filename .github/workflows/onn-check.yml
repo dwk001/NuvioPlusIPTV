@@ -41,12 +41,13 @@ jobs:
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export ANDROID_AVD_HOME="$HOME/avd"; mkdir -p "$ANDROID_AVD_HOME"
           img='system-images;android-${{ matrix.api }};android-tv;x86'
           bin="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$bin/sdkmanager" --licenses > /dev/null || true
           "$bin/sdkmanager" "$img" emulator platform-tools > /dev/null
           echo no | "$bin/avdmanager" create avd -n tv -k "$img" -d tv_1080p
-          echo 'disk.dataPartition.size=6G' >> ~/.android/avd/tv.avd/config.ini
+          echo 'disk.dataPartition.size=6G' >> "$ANDROID_AVD_HOME/tv.avd/config.ini"
           nohup "$ANDROID_HOME/emulator/emulator" -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 600 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
           sleep 20
