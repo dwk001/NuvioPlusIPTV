@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix: { api: [31, 34] }
+      matrix: { api: [31, 33, 34], part: [before, after] }
     steps:
       - run: |
           git clone --quiet --filter=blob:none "https://github.com/$GITHUB_REPOSITORY.git" .
@@ -49,11 +49,11 @@ jobs:
           echo no | "$bin/avdmanager" create avd -n tv -k "$img" -d tv_1080p
           echo 'disk.dataPartition.size=6G' >> "$ANDROID_AVD_HOME/tv.avd/config.ini"
           nohup "$ANDROID_HOME/emulator/emulator" -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          timeout 600 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          timeout 400 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
           sleep 20
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: Update it with plenty of space and with little
-        run: bash .github/onn-check/check.sh "$RUNNER_TEMP/v1.apk" "$RUNNER_TEMP/v2.apk" out
+        run: bash .github/onn-check/check.sh "$RUNNER_TEMP/v1.apk" "$RUNNER_TEMP/v2.apk" out ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: 'tv-${{ matrix.api }}', path: out, retention-days: 3 }
+        with: { name: 'tv-${{ matrix.api }}-${{ matrix.part }}', path: out, retention-days: 3 }
