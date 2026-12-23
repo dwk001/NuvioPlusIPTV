@@ -194,6 +194,38 @@ jobs:
             sha256sum "$apk" > "$apk.sha256"
           done
           echo "TAG=$tag" >> "$GITHUB_ENV"
+      - name: Write what changed since the last release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REV: ${{ needs.sync.outputs.sha }}
+        run: |
+          set -euo pipefail
+          # Each change on Shield itself: its title and description. Upstream's own commits are left to its release notes.
+          # Not worth stopping a release for: without its history the notes just say less.
+          last=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name) &&
+            git clone --quiet --bare --filter=tree:0 --single-branch --branch shield-staging "https://github.com/$GITHUB_REPOSITORY.git" history.git &&
+            git -C history.git log -z --first-parent --format=%B "refs/tags/$last..$REV" > changes || : > changes
+          python3 - <<'PY'
+          import os, re
+          skip = re.compile(r"(Merge|Tests?|Full tests|fixup!|squash!|Remove the temporary)\b")
+          trailer = re.compile(r"[A-Za-z-]+-(by|session): ", re.I)
+          upstream, new = False, []
+          for message in open("changes", encoding="utf-8", errors="replace").read().split("\0"):
+              title, _, body = message.strip().partition("\n")
+              if title.startswith("Sync upstream"):
+                  upstream = True
+              elif title and not skip.match(title):
+                  title = re.sub(r"\s*\(#\d+\)$", "", title)
+                  parts = ["\n".join(l for l in part.splitlines() if not trailer.match(l)).strip() for part in body.split("\n\n")]
+                  new.append("\n\n".join([f"**{title}**"] + [p for p in parts if p and not skip.match(p)]))
+          if upstream:
+              new.append("**Updates from Nuvio+ IPTV**\n\nListed at https://github.com/homelessbrian/NuvioPlusIPTV/releases")
+          notes = "## What's new\n\n" + "\n\n".join(new or ["Small fixes."])
+          notes += ("\n\n## Which file to download\n\nUnofficial Android TV build. Choose Nuvio-Shield-universal.apk for any supported device, "
+                    f"or a smaller APK for your CPU. Source commit {os.environ['REV']}.\n")
+          open("notes.md", "w", encoding="utf-8").write(notes)
+          PY
+          cat notes.md >> "$GITHUB_STEP_SUMMARY"
       - name: Promote only the signed and tested revision, then publish
         shell: bash
         env:
@@ -211,4 +243,4 @@ jobs:
           gh release create "$TAG" Nuvio-Shield-*.apk Nuvio-Shield-*.apk.sha256 \
             --repo "$GITHUB_REPOSITORY" --target "$REV" --latest \
             --title "Nuvio Shield $TAG" \
-            --notes "Unofficial Android TV build. Choose Nuvio-Shield-universal.apk for any supported device, or a smaller APK for your CPU. Source commit $REV."
+            --notes-file notes.md
