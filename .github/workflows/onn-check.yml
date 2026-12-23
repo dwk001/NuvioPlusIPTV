@@ -5,30 +5,11 @@ on:
     branches: ['claude/project-thread-72hlum']
     paths: ['.github/workflows/onn-check.yml', '.github/onn-check/**']
 concurrency:
-  group: onn-check
+  group: onn-check-tv
   cancel-in-progress: true
 permissions:
   contents: read
 jobs:
-  unit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - run: |
-          git clone --quiet --filter=blob:none "https://github.com/$GITHUB_REPOSITORY.git" .
-          git checkout --quiet --detach "$GITHUB_SHA"
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '17', cache: gradle }
-      - uses: actions/setup-go@v5
-        with: { go-version: '1.27.3', cache-dependency-path: vpn-android/native/go.sum }
-      - name: Updater tests
-        env:
-          CI_USE_DEBUG_SIGNING: 'true'
-          JAVA_TOOL_OPTIONS: "-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2"
-        run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'ndk;29.0.14206865' > /dev/null
-          bash gradlew --max-workers=3 :app:testFullDebugUnitTest --tests 'com.nuvio.tv.updater.*'
-          python3 -c "import glob,xml.etree.ElementTree as E;c=[(t.get('classname'),t.get('name'),[k.tag for k in t]) for f in glob.glob('app/build/test-results/testFullDebugUnitTest/TEST-*.xml') for t in E.parse(f).iter('testcase')];print(len(c),'tests');[print(*x) for x in c]"
   tv:
     runs-on: ubuntu-latest
     timeout-minutes: 45

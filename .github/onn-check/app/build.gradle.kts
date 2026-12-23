@@ -26,7 +26,7 @@ android {
 }
 fun versionCode2() = findProperty("vc") == "2"
 if (versionCode2()) {
-    val random = java.util.Random(1)
+    val random = kotlin.random.Random(1)
     fun fill(file: File, noise: Int, zeros: Int) {
         file.parentFile.mkdirs()
         file.outputStream().buffered().use { out ->
