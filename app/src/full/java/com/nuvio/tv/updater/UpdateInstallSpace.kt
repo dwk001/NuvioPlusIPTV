@@ -17,6 +17,9 @@ internal object UpdateInstallSpace {
     /** Asked for when the system says there is too little space although the estimate here says it fits. */
     private const val MIN_SHORTFALL_BYTES = 100L * 1024 * 1024
 
+    /** Android 12 refused an install with 5 MB to spare and took one with 12 MB. */
+    private const val SPARE_BYTES = 30L * 1024 * 1024
+
     /**
      * Android copies the APK in, unpacks its libraries, and only then checks that the whole installed size fits once
      * more, so a session needs it twice. The system installer screen's own copy of the APK comes on top.
@@ -29,7 +32,7 @@ internal object UpdateInstallSpace {
         val fitsSystemInstaller: Boolean get() = free >= apk && allocatable >= apk + neededBySession
         val fitsSession: Boolean get() = allocatable >= neededBySession
         val shortfall: Long get() = maxOf(neededBySession - allocatable, MIN_SHORTFALL_BYTES)
-        private val neededBySession: Long get() = 2 * installed
+        private val neededBySession: Long get() = 2 * installed + SPARE_BYTES
     }
 
     /** Reads the disk and [apkFile], so call it off the main thread. */

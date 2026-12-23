@@ -29,7 +29,7 @@ class UpdateInstallSpaceTest {
 
     @Test
     fun `no room for the installer's own copy still leaves the direct install`() {
-        val space = space(free = 800, allocatable = 500)
+        val space = space(free = 860, allocatable = 560)
         assertFalse(space.fitsSystemInstaller)
         assertTrue(space.fitsSession)
     }
@@ -47,7 +47,7 @@ class UpdateInstallSpaceTest {
         val space = space(free = 150, allocatable = 100)
         assertFalse(space.fitsSystemInstaller)
         assertFalse(space.fitsSession)
-        assertEquals(392 * mb, space.shortfall)
+        assertEquals(422 * mb, space.shortfall)
     }
 
     @Test
