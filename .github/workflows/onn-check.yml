@@ -28,6 +28,10 @@ jobs:
           for f in ApkInstaller UpdateDexMetadata UpdateInstallResultReceiver UpdateRelaunchReceiver UpdateInstallSpace; do
             cp app/src/full/java/com/nuvio/tv/updater/$f.kt $t/app/real/com/nuvio/tv/updater/
           done
+          mkdir -p $t/app/pad/lib/x86 $t/app/pad/lib/x86_64 $t/app/pad/assets
+          { head -c 55M /dev/urandom; head -c 65M /dev/zero; } > $t/app/pad/lib/x86/libpad.so
+          cp $t/app/pad/lib/x86/libpad.so $t/app/pad/lib/x86_64/libpad.so; truncate -s 1M $t/app/pad/lib/x86_64/libpad.so
+          head -c 57M /dev/urandom > $t/app/pad/assets/pad.bin
           for v in 1 2; do
             bash gradlew -q -p $t -Pvc=$v :app:assembleDebug
             cp $t/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/v$v.apk"
