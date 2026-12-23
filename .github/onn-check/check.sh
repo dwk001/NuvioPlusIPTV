@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Tries an update on an Android TV emulator with different amounts of free space.
+set -u
+P=com.example.onncheck; V1=$1; V2=$2; OUT=$3; mkdir -p "$OUT"
+say() { echo "$*" | tee -a "$OUT/result.txt"; }
+sh_() { adb shell "$@" 2>&1 | tr -d '\r'; }
+free_mb() { sh_ "df -k /data | tail -1" | awk '{print int($4/1024)}'; }
+screen() {
+  for _ in 1 2 3 4; do
+    sh_ "uiautomator dump /sdcard/ui.xml" >/dev/null
+    t=$(sh_ cat /sdcard/ui.xml | grep -o 'text="[^"]*"' | sed 's/text="//;s/"$//' | grep -v '^$' | paste -sd'|')
+    [[ -n "$t" ]] && { echo "$t"; return; }; sleep 2
+  done; echo "(nothing read)"
+}
+press() { # taps the button with one of the given labels
+  for _ in 1 2 3 4 5 6; do
+    sh_ "uiautomator dump /sdcard/ui.xml" >/dev/null
+    b=$(sh_ cat /sdcard/ui.xml | grep -oiE "text=\"($1)\"[^>]*bounds=\"[^\"]*\"" | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | tail -1)
+    if [[ -n "$b" ]]; then read -r a c d e < <(echo "$b" | tr '[],' '   ' | xargs); sh_ input tap $(((a+d)/2)) $(((c+e)/2)) >/dev/null; return 0; fi
+    sleep 2
+  done; return 1
+}
+scenario() { # name, MB left free, MB of app cache, mode
+  sh_ "am force-stop $P; am force-stop com.android.packageinstaller; am force-stop com.google.android.packageinstaller; rm -f /data/local/tmp/fill; input keyevent HOME" >/dev/null
+  sh_ "pm clear $P" >/dev/null
+  adb install -r -d "$V1" >/dev/null 2>&1 || say "  could not put version 1 back"
+  sh_ "appops set $P REQUEST_INSTALL_PACKAGES allow" >/dev/null
+  uid=$(sh_ "stat -c %u /data/data/$P"); ctx=$(sh_ "ls -Zd /data/data/$P" | awk '{print $1}')
+  sh_ "mkdir -p /data/data/$P/files/updates && cp /data/local/tmp/v2.apk /data/data/$P/files/updates/update.apk && chown -R $uid:$uid /data/data/$P/files && chcon -R $ctx /data/data/$P/files"
+  [[ $3 -gt 0 ]] && sh_ "run-as $P sh -c 'mkdir -p cache; dd if=/dev/zero of=cache/old.bin bs=1048576 count=$3'" >/dev/null
+  fill=$(( $(free_mb) - $2 )); sh_ "fallocate -l ${fill}M /data/local/tmp/fill" ; sleep 3
+  say ""; say "## $1: $(free_mb) MB free, $3 MB of clearable cache"
+  adb logcat -c
+  sh_ "am start -n $P/com.nuvio.tv.MainActivity --es mode $4" >/dev/null; sleep 12
+  adb exec-out screencap -p > "$OUT/$(echo "$1" | tr -c 'a-zA-Z0-9' _).png"
+  say "  screen: $(screen)"
+  if press 'update|install|continue'; then
+    for _ in $(seq 20); do sleep 3; [[ "$(sh_ dumpsys package $P | grep -m1 -o 'versionCode=[0-9]*')" == versionCode=2 ]] && break; done
+    say "  screen after confirming: $(screen)"
+  fi
+  adb logcat -d -s ONNCHECK UpdateInstall InstallStaging PackageInstaller PackageInstallerSession InstallInstalling | grep -v '^-' | sed -E 's/^.{31}/  log: /' | cut -c1-260 | tail -14 | tee -a "$OUT/result.txt"
+  say "  installed: $(sh_ dumpsys package $P | grep -m1 -o 'versionCode=[0-9]*')"
+}
+adb root; adb wait-for-device; sleep 3
+say "Android $(sh_ getprop ro.build.version.release), $(sh_ getprop ro.product.model), $(sh_ getprop ro.product.cpu.abi), data: $(sh_ df -h /data | tail -1)"
+adb push "$V2" /data/local/tmp/v2.apk >/dev/null
+adb install -r "$V1"
+scenario "before-roomy" 3000 0 system
+scenario "before-tight" 80 0 system
+scenario "before-tight-cache" 80 900 system
+scenario "before-450" 450 0 system
+scenario "after-roomy" 3000 0 auto
+scenario "after-tight" 80 0 auto
+scenario "after-tight-cache" 80 900 auto
+scenario "after-450" 450 0 auto
+scenario "after-600" 600 0 auto
