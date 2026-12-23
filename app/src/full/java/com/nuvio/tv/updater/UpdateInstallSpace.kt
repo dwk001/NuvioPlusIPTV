@@ -18,18 +18,18 @@ internal object UpdateInstallSpace {
     private const val MIN_SHORTFALL_BYTES = 100L * 1024 * 1024
 
     /**
-     * Android refuses an install unless the whole installed size still fits after the APK was copied in, so the APK
-     * counts twice for a session and a third time for the system installer screen.
+     * Android copies the APK in, unpacks its libraries, and only then checks that the whole installed size fits once
+     * more, so a session needs it twice. The system installer screen's own copy of the APK comes on top.
      *
      * @property free bytes that can be written right now
      * @property allocatable bytes Android can offer an install, with clearable caches counted and its reserve left out
-     * @property installed bytes the new version takes beside the old one, which stays until the install is done
+     * @property installed bytes of the APK and its unpacked libraries
      */
     data class Space(val free: Long, val allocatable: Long, val apk: Long, val installed: Long) {
         val fitsSystemInstaller: Boolean get() = free >= apk && allocatable >= apk + neededBySession
         val fitsSession: Boolean get() = allocatable >= neededBySession
         val shortfall: Long get() = maxOf(neededBySession - allocatable, MIN_SHORTFALL_BYTES)
-        private val neededBySession: Long get() = apk + installed
+        private val neededBySession: Long get() = 2 * installed
     }
 
     /** Reads the disk and [apkFile], so call it off the main thread. */
@@ -46,21 +46,19 @@ internal object UpdateInstallSpace {
         return Space(free, allocatable, apkFile.length(), installedSize(apkFile, Build.SUPPORTED_ABIS.toList()))
     }
 
-    /** The APK, the native libraries Android unpacks from it for this device, and room for the compiled code. */
+    /** The APK and the native libraries Android unpacks from it for this device. */
     fun installedSize(apkFile: File, supportedAbis: List<String>): Long {
-        val unpacked = runCatching {
+        val libraries = runCatching {
             ZipFile(apkFile).use { zip ->
                 val entries = zip.entries().toList()
-                val code = entries.filter { it.name.endsWith(".dex") }.sumOf { it.size }
-                val libraries = supportedAbis.asSequence()
+                supportedAbis.asSequence()
                     .map { abi -> entries.filter { it.name.startsWith("lib/$abi/") } }
                     .firstOrNull { it.isNotEmpty() }
                     .orEmpty()
                     .sumOf { it.size }
-                code + libraries
             }
         }.getOrDefault(0L)
-        return apkFile.length() + unpacked
+        return apkFile.length() + libraries
     }
 
     /** Room for a download that ran out of space and for installing it: about five times the APK, going by our releases. */
