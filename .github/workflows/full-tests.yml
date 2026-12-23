@@ -1,0 +1,114 @@
+name: Full tests
+
+# Runs every unit test on this branch (temporary). Read-only, no secrets.
+on:
+  push:
+    branches: ['claude/project-thread-49arvn']
+    paths: ['.github/workflows/full-tests.yml']
+
+concurrency:
+  group: full-tests
+  cancel-in-progress: true
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ours, rev: '' }
+    steps:
+      # A plain clone: actions/checkout trips over libmpv-android, a submodule without an address.
+      - name: Fetch the version to test
+        run: |
+          git clone --quiet "https://github.com/$GITHUB_REPOSITORY.git" .
+          git checkout --quiet --detach "${{ matrix.rev || github.sha }}"
+          git log -1 --oneline
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.3'
+          cache-dependency-path: vpn-android/native/go.sum
+      - name: Same test settings for both versions
+        run: |
+          cat > "$RUNNER_TEMP/tests.init.gradle.kts" <<'KTS'
+          allprojects {
+              tasks.withType<Test>().configureEach {
+                  ignoreFailures = true
+              }
+          }
+          KTS
+          # The Trakt tests need a build with keys; these are placeholders and nothing is contacted.
+          printf 'TRAKT_CLIENT_ID=test\nTRAKT_CLIENT_SECRET=test\n' > local.properties
+      - name: Unit tests
+        if: matrix.name != 'repeat'
+        env:
+          CI_USE_DEBUG_SIGNING: 'true'
+          JAVA_TOOL_OPTIONS: "-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2"
+          # Only the suite that failed.
+          ONLY: 'com.nuvio.tv.ui.screens.home.HomeStartupReviewFixesTest'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'ndk;29.0.14206865' > /dev/null
+          tasks=(:app:testFullDebugUnitTest)
+          for suite in $ONLY; do tasks+=(--tests "$suite"); done
+          if [[ -z "${ONLY//[[:space:]]/}" ]]; then tasks+=(:vpn-core:check :vpn-android:testDebugUnitTest); fi
+          # Failing tests do not fail this command. A download that is refused does, so it is tried again.
+          for try in 1 2 3; do
+            bash gradlew -I "$RUNNER_TEMP/tests.init.gradle.kts" --continue --max-workers=3 "${tasks[@]}" && exit 0
+            sleep 60
+          done
+          exit 1
+      - name: Python tests
+        if: always()
+        run: cd scripts && python3 -m unittest discover -s tests -t . || true
+      - name: What failed
+        if: always()
+        run: |
+          python3 - <<'PY' | tee "result-${{ matrix.name }}.txt"
+          import glob, xml.etree.ElementTree as ET
+          total = skipped = 0
+          bad = []
+          def trace(text):
+              """The exceptions and the first frames of our own code under each."""
+              out, ours = [], 0
+              for line in (text or '').splitlines():
+                  if not line.startswith('\tat'):
+                      ours = 0
+                      if line.strip() and not line.startswith('\t...'): out.append(line[:240])
+                  elif 'com.nuvio' in line and ours < 6:
+                      ours += 1
+                      out.append('    ' + line.strip()[3:200])
+              return '\n'.join('      ' + l for l in out[:40])
+          for path in glob.glob('**/build/test-results/**/TEST-*.xml', recursive=True):
+              suite = ET.parse(path).getroot()
+              for case in suite.iter('testcase'):
+                  total += 1
+                  skipped += case.find('skipped') is not None
+                  for kind in ('failure', 'error'):
+                      hit = case.find(kind)
+                      if hit is not None:
+                          bad.append((case.get('classname') + ' > ' + case.get('name'), (hit.get('message') or hit.text or '')[:300].replace('\n', ' '), trace(hit.text)))
+          print(f'{total} tests, {len(bad)} failed, {skipped} skipped')
+          for name, why, _ in sorted(bad):
+              print(name, '|', why)
+          print('---- where')
+          for name, why, where in sorted(bad):
+              print(name)
+              print(where)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tests-${{ matrix.name }}
+          path: |
+            result-*.txt
+            **/build/test-results/**/TEST-*.xml
+          retention-days: 7
