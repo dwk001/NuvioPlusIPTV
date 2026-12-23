@@ -68,6 +68,9 @@ class ApkDownloader @Inject constructor(
             }
 
             destinationFile
+        }.onFailure {
+            // Part of a download is no use, and on a full device it is in the way of the next try.
+            destinationFile.delete()
         }
     }
 }
