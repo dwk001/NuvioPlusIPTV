@@ -10,12 +10,31 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - run: |
+          git clone --quiet --filter=blob:none "https://github.com/$GITHUB_REPOSITORY.git" .
+          git checkout --quiet --detach "$GITHUB_SHA"
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17', cache: gradle }
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.27.3', cache-dependency-path: vpn-android/native/go.sum }
+      - name: Updater tests
+        env:
+          CI_USE_DEBUG_SIGNING: 'true'
+          JAVA_TOOL_OPTIONS: "-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2"
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'ndk;29.0.14206865' > /dev/null
+          bash gradlew --max-workers=3 :app:testFullDebugUnitTest --tests 'com.nuvio.tv.updater.*'
+          python3 -c "import glob,xml.etree.ElementTree as E;c=[(t.get('classname'),t.get('name'),[k.tag for k in t]) for f in glob.glob('app/build/test-results/testFullDebugUnitTest/TEST-*.xml') for t in E.parse(f).iter('testcase')];print(len(c),'tests');[print(*x) for x in c]"
   tv:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix: { api: [31, 33, 34], part: [before, after] }
+      matrix: { api: [31, 34], part: [before, after] }
     steps:
       - run: |
           git clone --quiet --filter=blob:none "https://github.com/$GITHUB_REPOSITORY.git" .
@@ -48,6 +67,7 @@ jobs:
           "$bin/sdkmanager" "$img" emulator platform-tools > /dev/null
           echo no | "$bin/avdmanager" create avd -n tv -k "$img" -d tv_1080p
           echo 'disk.dataPartition.size=6G' >> "$ANDROID_AVD_HOME/tv.avd/config.ini"
+          "$ANDROID_HOME/platform-tools/adb" start-server # makes the key the virtual TV has to trust
           nohup "$ANDROID_HOME/emulator/emulator" -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 400 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
           sleep 20

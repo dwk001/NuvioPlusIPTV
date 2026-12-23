@@ -13,12 +13,14 @@ import kotlinx.coroutines.runBlocking
 
 /** The same choice as UpdateViewModel.installUpdateOrRequestPermission, around the app's own installer files. */
 class MainActivity : Activity() {
+    @Volatile private var missing = 0L
+
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         thread(isDaemon = true) {
             runBlocking {
                 UpdateInstallResultReceiver.outOfSpace.collect {
-                    log("MESSAGE not enough space, free up ${UpdateInstallSpace.measure(this@MainActivity, it).shortfall shr 20} MB (from Android's answer)")
+                    log("MESSAGE not enough space, free up ${missing shr 20} MB (from Android's answer)")
                 }
             }
         }
@@ -42,9 +44,9 @@ class MainActivity : Activity() {
                 return@thread
             }
             log("ROUTE direct")
+            missing = space.shortfall
             runCatching { ApkInstaller.install(this, apk, background = false) }.onFailure {
-                val now = UpdateInstallSpace.measure(this, apk)
-                if (!now.fitsSession) log("MESSAGE not enough space, free up ${now.shortfall shr 20} MB ($it)")
+                if (!space.fitsSession || UpdateInstallSpace.isDiskFull(it)) log("MESSAGE not enough space, free up ${missing shr 20} MB ($it)")
                 else { log("FALLBACK to the system installer ($it)"); ApkInstaller.launchSystemInstaller(this, apk) }
             }
         }
