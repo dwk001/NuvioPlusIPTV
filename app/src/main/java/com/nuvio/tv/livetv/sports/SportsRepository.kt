@@ -1923,7 +1923,7 @@ class SportsRepository @Inject constructor(
     private val spreadsFile: File get() = File(dir, "spreads.json")
     @Volatile private var spreadsSaved: Map<String, SportsSpreads.Line>? = null
 
-    /** Started games on screen: the line they closed at (only asked for with Point Spread on, see [SportsSpreads.want]). */
+    /** Games on screen without their line (only asked for with Point Spread on, see [SportsSpreads.want]). */
     private val spreadLookup = SportsSpreadLookup(
         scope,
         still = { withContext(Dispatchers.Main) { com.nuvio.tv.RemoteMotion.awaitIdle() } },
@@ -1931,7 +1931,7 @@ class SportsRepository @Inject constructor(
     ) { game ->
         val league = SportsCatalog.league(game.leagueId)
         val id = game.espnId
-        if (league == null || id == null) null else feeds.gameOdds(league, id)?.let { SportsSpreads.readClosing(it, game) }
+        if (league == null || id == null) null else feeds.gameOdds(league, id)?.let { SportsSpreads.readOdds(it, game) }
     }
 
     init {

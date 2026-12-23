@@ -19,7 +19,8 @@ import org.json.JSONObject
  *
  * Before a game it comes out of the scoreboards the app reads anyway. ESPN takes it off those once the game starts,
  * so for a started game that is on screen ([want]) the line it closed at is asked for, once (see [SportsSpreadLookup]).
- * Until that is in, the last line from before the start stands.
+ * Until that is in, the last line from before the start stands. A game to come that no scoreboard had a line for is
+ * asked for too: the week ahead is read again only every few hours, and a team's own schedule has no lines at all.
  */
 internal object SportsSpreads {
     /**
@@ -31,18 +32,26 @@ internal object SportsSpreads {
     /** Older games are asked for again when they come on screen. */
     private const val KEEP_MS = 30 * 24 * 3_600_000L
     private const val SAME_GAME_MS = 12 * 3_600_000L
+    private const val AHEAD_MS = 8 * 24 * 3_600_000L
 
     private val _lines = MutableStateFlow<Map<String, Line>>(emptyMap())
     /** By event id. */
     val lines: StateFlow<Map<String, Line>> = _lines.asStateFlow()
 
     private val _wanted = MutableSharedFlow<SportsEvent>(extraBufferCapacity = 256, onBufferOverflow = BufferOverflow.DROP_OLDEST)
-    /** Started games on screen whose closing line isn't known. */
+    /** Games on screen whose line isn't known: started ones the closing line of, others any at all. */
     val wanted: SharedFlow<SportsEvent> = _wanted.asSharedFlow()
 
     /** [game] is on screen with its spread. */
-    fun want(game: SportsEvent) {
-        if ((game.state == GameState.LIVE || game.state == GameState.POST) && _lines.value[game.id]?.closed != true) _wanted.tryEmit(game)
+    fun want(game: SportsEvent, now: Long = System.currentTimeMillis()) {
+        if (missing(game, now)) _wanted.tryEmit(game)
+    }
+
+    fun missing(game: SportsEvent, now: Long): Boolean = when (game.state) {
+        GameState.LIVE, GameState.POST -> _lines.value[game.id]?.closed != true
+        // No book has a line much further ahead.
+        GameState.PRE -> game.id !in _lines.value && game.startMs < now + AHEAD_MS
+        else -> false
     }
 
     /** Lines just read; the same numbers again change nothing. */
@@ -75,22 +84,23 @@ internal object SportsSpreads {
     }
 
     /**
-     * A started [game]'s line in ESPN's own page of [odds] for it, which keeps the lines each book opened and closed at.
+     * [game]'s line in ESPN's own page of [odds] for it, which keeps the lines each book opened and closed at.
      * Seasons before 2025 have one line per book, without saying when it was from.
      */
-    fun readClosing(odds: JSONObject, game: SportsEvent): Line? {
+    fun readOdds(odds: JSONObject, game: SportsEvent): Line? {
         val home = game.home?.team ?: return null
         val away = game.away?.team ?: return null
         val items = odds.optJSONArray("items") ?: return null
         // Not the lines a book gives during the game, which follow the score.
         val books = (0 until items.length()).mapNotNull { items.optJSONObject(it) }
             .filterNot { DURING_GAME.containsMatchIn(it.optJSONObject("provider")?.optString("name").orEmpty()) }
-        for (book in books) {
+        // Before the start nothing has closed yet, whatever stands there.
+        if (game.state != GameState.PRE) for (book in books) {
             val close = moment(book, "close") ?: continue
             return Line(close, game.startMs, moment(book, "open"), closed = true)
         }
         for (book in books) {
-            val line = homeLine(book, home.abbr, away.abbr) ?: moment(book, "current") ?: continue
+            val line = homeLine(book, home.abbr, away.abbr) ?: moment(book, "current") ?: moment(book, "close") ?: continue
             return Line(line, game.startMs, moment(book, "open"), closed = game.state == GameState.POST)
         }
         return null

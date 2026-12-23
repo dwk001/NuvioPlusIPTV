@@ -139,7 +139,7 @@ internal class JsonSkim(skip: Set<String>, known: Set<String>, inside: Map<Strin
             inside = mapOf("pointSpread" to JsonSkim(skip = setOf("away", "close", "current", "odds", "link"), known = setOf("home", "open", "line")))
         )
 
-        /** Every book's odds for one game, for [SportsSpreads.readClosing]. */
+        /** Every book's odds for one game, for [SportsSpreads.readOdds]. */
         val GAME_ODDS = JsonSkim(
             skip = setOf(
                 "\$ref", "links", "team", "moneyLine", "total", "over", "under", "overUnder", "overOdds", "underOdds", "drawOdds",

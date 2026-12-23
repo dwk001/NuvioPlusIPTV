@@ -51,7 +51,7 @@ internal fun Map<String, SportsSpreads.Line>.of(game: SportsEvent, hideScores: B
     return SpreadText(label, if (hideScores) null else SportsSpreads.cover(game, line))
 }
 
-/** [game]'s spread for where it is shown, asking for the line it closed at when that isn't known yet. */
+/** [game]'s spread for where it is shown, asking for it when it isn't known yet. */
 @Composable
 internal fun rememberSpread(game: SportsEvent, hideScores: Boolean, lines: Map<String, SportsSpreads.Line>? = LocalSpreads.current): SpreadText? {
     if (lines == null) return null

@@ -48,10 +48,10 @@ class SportsSpreadsTest {
             "team":{"${'$'}ref":"http://x"}},"links":[],"open":{"total":{"american":"44.5"}},"close":{"total":{"american":"45.5"}},"moneylineWinner":false,"spreadWinner":false}"""
     }
 
-    private fun readClosing(game: SportsEvent, vararg books: String): SportsSpreads.Line? {
+    private fun odds(game: SportsEvent, vararg books: String): SportsSpreads.Line? {
         val text = """{"count":${books.size},"pageIndex":1,"items":[${books.joinToString(",")}]}"""
-        val whole = SportsSpreads.readClosing(org.json.JSONObject(text), game)
-        assertEquals("what is left out makes no difference", whole, SportsSpreads.readClosing(SportsReply.of(text).read(JsonSkim.GAME_ODDS), game))
+        val whole = SportsSpreads.readOdds(org.json.JSONObject(text), game)
+        assertEquals("what is left out makes no difference", whole, SportsSpreads.readOdds(SportsReply.of(text).read(JsonSkim.GAME_ODDS), game))
         return whole
     }
 
@@ -144,31 +144,39 @@ class SportsSpreadsTest {
     @Test
     fun `a started game's line is the one it closed at`() {
         val live = game("81", "in", "0", "0")
-        assertEquals(SportsSpreads.Line(-3.5, live.startMs, -2.5, closed = true), readClosing(live, closing("-3.5", "-2.5")))
-        assertEquals("away favoured, and it changed sides", SportsSpreads.Line(1.0, live.startMs, -1.0, closed = true), readClosing(live, closing("+1", "-1")))
-        assertEquals("even", SportsSpreads.Line(0.0, live.startMs, null, closed = true), readClosing(live, closing("PK")))
+        assertEquals(SportsSpreads.Line(-3.5, live.startMs, -2.5, closed = true), odds(live, closing("-3.5", "-2.5")))
+        assertEquals("away favoured, and it changed sides", SportsSpreads.Line(1.0, live.startMs, -1.0, closed = true), odds(live, closing("+1", "-1")))
+        assertEquals("even", SportsSpreads.Line(0.0, live.startMs, null, closed = true), odds(live, closing("PK")))
         val inGame = closing("-13.5", "-10.5", name = "DraftKings - Live Odds")
-        assertEquals("not a line that follows the score", -3.5, readClosing(live, inGame, closing("-3.5"))?.home)
-        assertNull(readClosing(live, inGame))
-        assertEquals("a book that says when comes first", -4.0, readClosing(live, closing(null, name = "A", extra = "\"spread\":-6.0,"), closing("-4"))?.home)
-        assertNull("no books", readClosing(live))
-        assertNull("no spread", readClosing(live, closing(null)))
-        assertNull(SportsSpreads.readClosing(org.json.JSONObject("{}"), live))
+        assertEquals("not a line that follows the score", -3.5, odds(live, inGame, closing("-3.5"))?.home)
+        assertNull(odds(live, inGame))
+        assertEquals("a book that says when comes first", -4.0, odds(live, closing(null, name = "A", extra = "\"spread\":-6.0,"), closing("-4"))?.home)
+        assertNull("no books", odds(live))
+        assertNull("no spread", odds(live, closing(null)))
+        assertNull(SportsSpreads.readOdds(org.json.JSONObject("{}"), live))
+    }
+
+    @Test
+    fun `a game to come has its line as it stands now`() {
+        val soon = game("84", "pre", "0", "0")
+        assertEquals(SportsSpreads.Line(-3.5, soon.startMs, -2.5), odds(soon, closing("-4.5", "-2.5", extra = "\"details\":\"KC -3.5\",\"spread\":-3.5,")))
+        assertEquals("only under current", SportsSpreads.Line(-2.0, soon.startMs), odds(soon, closing("-2", key = "current")))
+        assertEquals("not closed, whatever it is under", SportsSpreads.Line(-2.0, soon.startMs), odds(soon, closing("-2")))
     }
 
     @Test
     fun `only the away side has the line`() {
         val live = game("82", "in", "0", "0")
         val book = """{"provider":{"name":"Book"},"homeTeamOdds":{},"awayTeamOdds":{"close":{"pointSpread":{"american":"+3.5"}},"open":{"pointSpread":{"american":"EVEN"}}}}"""
-        assertEquals(SportsSpreads.Line(-3.5, live.startMs, 0.0, closed = true), readClosing(live, book))
+        assertEquals(SportsSpreads.Line(-3.5, live.startMs, 0.0, closed = true), odds(live, book))
     }
 
     @Test
     fun `an older season's single line counts once the game is over`() {
         val book = closing(null, name = "consensus", extra = "\"details\":\"DEN -6.5\",\"spread\":6.5,")
-        assertEquals(SportsSpreads.Line(6.5, game("83", "post", "3", "0").startMs, null, closed = true), readClosing(game("83", "post", "3", "0"), book))
-        assertEquals(false, readClosing(game("83", "in", "3", "0"), book)?.closed)
-        assertEquals("only under current", -2.0, readClosing(game("83", "post", "3", "0"), closing("-2", key = "current"))?.home)
+        assertEquals(SportsSpreads.Line(6.5, game("83", "post", "3", "0").startMs, null, closed = true), odds(game("83", "post", "3", "0"), book))
+        assertEquals(false, odds(game("83", "in", "3", "0"), book)?.closed)
+        assertEquals("only under current", -2.0, odds(game("83", "post", "3", "0"), closing("-2", key = "current"))?.home)
     }
 
     @Test

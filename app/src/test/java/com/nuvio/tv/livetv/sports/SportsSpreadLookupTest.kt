@@ -39,7 +39,7 @@ class SportsSpreadLookupTest {
     private fun line(home: Double, closed: Boolean = true) = SportsSpreads.Line(home, now, closed = closed)
 
     private fun lookup(learned: () -> Unit = {}, ask: suspend (SportsEvent) -> SportsSpreads.Line?) =
-        SportsSpreadLookup(scope, now = { now }, learned = learned) { asked += it.id; ask(it) }
+        SportsSpreadLookup(scope, now = { now }, learned = learned, scoreboardsMs = 100) { asked += it.id; ask(it) }
 
     private fun known(id: String): SportsSpreads.Line? = SportsSpreads.lines.value[id]
     private fun awaitLine(id: String) = runBlocking { withTimeout(5_000) { SportsSpreads.lines.first { id in it }.getValue(id) } }
@@ -131,17 +131,47 @@ class SportsSpreadLookupTest {
     }
 
     @Test
-    fun `only started games are wanted`() {
+    fun `a game to come is asked for when the scoreboards leave it without a line`() {
+        val lookup = lookup { line(-6.5, closed = false) }
+        lookup.want(game("q8-week", GameState.PRE))
+        lookup.want(game("q8-today", GameState.PRE))
+        SportsSpreads.learn(mapOf("q8-today" to line(-2.0, closed = false)))
+        assertEquals(-6.5, awaitLine("q8-week").home, 0.0)
+        settle()
+        assertEquals("its scoreboard came in meanwhile", listOf("q8-week"), asked)
+        assertEquals(-2.0, known("q8-today")!!.home, 0.0)
+    }
+
+    @Test
+    fun `a game to come without a line yet is asked for again an hour later`() {
+        val lookup = lookup { null }
+        lookup.want(game("q9", GameState.PRE))
+        settle()
+        now += SportsSpreadLookup.LIVE_MS + 1
+        lookup.want(game("q9", GameState.PRE))
+        settle()
+        assertEquals(1, asked.size)
+        now += SportsSpreadLookup.AHEAD_MS
+        lookup.want(game("q9", GameState.PRE))
+        settle()
+        assertEquals(2, asked.size)
+    }
+
+    @Test
+    fun `only games without their line are wanted`() {
         val seen = java.util.Collections.synchronizedList(ArrayList<String>())
         val job = scope.launch(start = CoroutineStart.UNDISPATCHED) { SportsSpreads.wanted.collect { seen += it.id } }
-        SportsSpreads.learn(mapOf("q7-known" to line(1.0)))
-        SportsSpreads.want(game("q7-pre", GameState.PRE))
-        SportsSpreads.want(game("q7-off", GameState.OFF))
-        SportsSpreads.want(game("q7-known"))
-        SportsSpreads.want(game("q7-live"))
-        SportsSpreads.want(game("q7-post", GameState.POST))
+        SportsSpreads.learn(mapOf("q7-known" to line(1.0), "q7-early" to line(1.0, closed = false)))
+        SportsSpreads.want(game("q7-pre", GameState.PRE), now)
+        SportsSpreads.want(game("q7-early", GameState.PRE), now)
+        SportsSpreads.want(game("q7-far", GameState.PRE), now - 9 * 24 * 3_600_000L)
+        SportsSpreads.want(game("q7-off", GameState.OFF), now)
+        SportsSpreads.want(game("q7-known"), now)
+        SportsSpreads.want(game("q7-live"), now)
+        SportsSpreads.want(game("q7-early"), now)
+        SportsSpreads.want(game("q7-post", GameState.POST), now)
         settle()
         job.cancel()
-        assertEquals(listOf("q7-live", "q7-post"), seen)
+        assertEquals(listOf("q7-pre", "q7-live", "q7-early", "q7-post"), seen)
     }
 }

@@ -223,7 +223,7 @@ class SportsReplyTest {
         val book = read("SportsSpreads.kt", "private fun homeLine(", "private val FAVOURITE")
         assertEquals(setOf("spread", "details"), book)
         assertEquals(emptySet<String>(), book + "pointSpread" intersect JsonSkim.ODDS.skipped)
-        val odds = book + read("SportsSpreads.kt", "fun readClosing(", "private fun homeLine(")
+        val odds = book + read("SportsSpreads.kt", "fun readOdds(", "private fun homeLine(")
         assertTrue("items" in odds && "homeTeamOdds" in odds)
         assertEquals(emptySet<String>(), odds + setOf("open", "close", "current", "american", "alternateDisplayValue") intersect JsonSkim.GAME_ODDS.skipped)
         assertTrue("odds" !in JsonSkim.SCOREBOARD.skipped)
