@@ -218,9 +218,10 @@ class SportsSpreadsTest {
     }
 
     @Test
-    fun `off until it is switched on`() {
-        assertFalse(SportsSettings().showSpread)
-        assertFalse(SportsSettings.fromJson("{}").showSpread)
-        assertTrue(SportsSettings.fromJson(SportsSettings(showSpread = true).toJson()).showSpread)
+    fun `on until it is switched off`() {
+        assertTrue(SportsSettings().showSpread)
+        assertTrue(SportsSettings.fromJson("{}").showSpread)
+        assertTrue("saved while off was the default", SportsSettings.fromJson("""{"showSpread":false}""").showSpread)
+        assertFalse(SportsSettings.fromJson(SportsSettings(showSpread = false).toJson()).showSpread)
     }
 }
