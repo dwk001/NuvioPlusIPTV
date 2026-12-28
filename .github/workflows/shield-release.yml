@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: '23 9 * * *'
   workflow_dispatch:
+    inputs:
+      upstream:
+        description: Also bring in the newest official version (off = release Shield as it is)
+        type: boolean
+        default: true
   push:
     branches: [dev]
     paths: ['.github/workflows/shield-release.yml']
@@ -28,6 +33,7 @@ jobs:
         id: merge
         env:
           GH_TOKEN: ${{ github.token }}
+          UPSTREAM: ${{ inputs.upstream }} # empty for the schedule and for pushes, which always bring it in
         run: |
           set -euo pipefail
           git clone --quiet --single-branch --branch shield "https://github.com/$GITHUB_REPOSITORY.git" .
@@ -36,7 +42,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git fetch --no-tags https://github.com/homelessbrian/NuvioPlusIPTV.git refs/heads/main
-          if ! git merge-base --is-ancestor FETCH_HEAD HEAD; then
+          if [[ "$UPSTREAM" != false ]] && ! git merge-base --is-ancestor FETCH_HEAD HEAD; then
             git merge --no-ff --no-commit FETCH_HEAD
             git restore --source=HEAD --staged --worktree -- .github/workflows
             git commit -m "Sync upstream main into Shield"
