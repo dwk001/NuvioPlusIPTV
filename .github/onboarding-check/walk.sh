@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Walks through a fresh install on a virtual Android TV. $1: the APK, $2: where the pictures go.
+# Walks through a fresh install on a virtual Android TV. $1: the APK, $2: where the pictures go, $3: the app id.
 set -uo pipefail
-apk=$1 out=$2 app=com.dwk001.nuvio.shield
+apk=$1 out=$2 app=$3
 mkdir -p "$out/web"
 fail() { echo "::error::$*"; adb logcat -d > "$out/logcat.txt"; grep -A25 -E "FATAL EXCEPTION|ANR in" "$out/logcat.txt" | head -60; exit 1; }
 shot() { adb exec-out screencap -p > "$out/$1.png"; echo "shot $1"; }

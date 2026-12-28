@@ -59,7 +59,7 @@ jobs:
           sleep 20
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: Walk through a fresh install
-        run: bash .github/onboarding-check/walk.sh "$RUNNER_TEMP/app.apk" out
+        run: bash .github/onboarding-check/walk.sh "$RUNNER_TEMP/app.apk" out com.nuvio.livetv
       - name: The pictures, small, in the log
         if: always()
         run: |
