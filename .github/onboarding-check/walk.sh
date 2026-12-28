@@ -3,11 +3,11 @@
 set -uo pipefail
 apk=$1 out=$2 app=com.dwk001.nuvio.shield
 mkdir -p "$out/web"
-fail() { echo "::error::$*"; adb logcat -d -t 3000 > "$out/logcat.txt"; exit 1; }
+fail() { echo "::error::$*"; adb logcat -d > "$out/logcat.txt"; grep -A25 -E "FATAL EXCEPTION|ANR in" "$out/logcat.txt" | head -60; exit 1; }
 shot() { adb exec-out screencap -p > "$out/$1.png"; echo "shot $1"; }
 key() { for k in "$@"; do adb shell input keyevent "$k"; sleep 1; done; }
 code() { zbarimg --raw -q "$out/$1.png"; }
-open() { adb shell am start -W -n "$(adb shell cmd package resolve-activity --brief -c android.intent.category.LEANBACK_LAUNCHER "$app" | tail -1 | tr -d '\r')" | grep -E 'Status|Activity'; }
+open() { adb shell monkey -p "$app" -c android.intent.category.LEANBACK_LAUNCHER 1 | tail -1; }
 
 python3 - "$out/web" <<'PY'
 import sys
