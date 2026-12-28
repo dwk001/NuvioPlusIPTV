@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -53,6 +54,8 @@ data class CloudSyncState(
     val busy: Boolean = false,
     val message: String? = null,
     val lastSyncMs: Long = 0L,
+    /** The signed-in account's saved setup has been looked at, and put on this TV if it could be. */
+    val checked: Boolean = false,
     /** A question waiting for the person (shown by [CloudSyncHost]). */
     val prompt: CloudPrompt? = null
 )
@@ -166,6 +169,7 @@ class LiveTvCloudSync @Inject constructor(
                 mutex.withLock {
                     if (on) reconcileAndReport(authState.userId) else decideFirstTime(authState.userId, explicit = false)
                 }
+                _state.value = _state.value.copy(checked = true)
             }
             AuthState.SignedOut -> {
                 userId = null
@@ -174,6 +178,11 @@ class LiveTvCloudSync @Inject constructor(
             }
             AuthState.Loading -> Unit
         }
+    }
+
+    /** Waits until a signed-in account's saved setup has been looked at. Nothing to wait for when signed out. */
+    suspend fun awaitChecked() {
+        if (available && authManager.authState.value is AuthState.FullAccount) state.first { it.checked }
     }
 
     // ------------------------------------------------------------------ what the settings screen does
