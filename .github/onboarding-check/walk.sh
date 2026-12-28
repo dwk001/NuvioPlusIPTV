@@ -38,7 +38,7 @@ sleep 12; shot 04-wrong-link
 key DPAD_LEFT; shot 05-try-again-focused
 key DPAD_CENTER; sleep 4; shot 06-back-to-start
 key DPAD_CENTER; sleep 4; shot 07-form-for-the-remote
-key BACK; key BACK; sleep 3; shot 08-form-closed
+key BACK; sleep 3; shot 08-form-closed
 adb shell pidof "$app" > /dev/null || fail "the app is gone after closing the form"
 add "My IPTV" "http://10.0.2.2:8099/list.m3u" || fail "the phone could not send"
 sleep 2; shot 09-loading

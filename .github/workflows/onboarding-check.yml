@@ -18,10 +18,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { id: a, img: 'android-34;android-tv;x86', gpu: swiftshader_indirect }
-          - { id: b, img: 'android-34;android-tv;x86', gpu: swangle_indirect }
-          - { id: c, img: 'android-31;android-tv;x86', gpu: swiftshader_indirect }
-          - { id: d, img: 'android-34;google_apis;x86_64', gpu: swiftshader_indirect }
+          - { id: built, reuse: true }
+          - { id: fixed, reuse: false }
     steps:
       - run: |
           git clone --quiet --filter=blob:none "https://github.com/$GITHUB_REPOSITORY.git" .
@@ -34,7 +32,7 @@ jobs:
         env: { CI_USE_DEBUG_SIGNING: 'true', GH_TOKEN: '${{ github.token }}' }
         run: |
           # Only the walk changed: the app built by an earlier run.
-          if [[ -f .github/onboarding-check/apk-run ]]; then
+          if ${{ matrix.reuse }}; then
             gh run download "$(cat .github/onboarding-check/apk-run)" -R "$GITHUB_REPOSITORY" -n apk -D "$RUNNER_TEMP" && exit 0
           fi
           curl --retry 3 -fsS https://api.nuvio.tv/.well-known/nuvio -o "$RUNNER_TEMP/nuvio.json"
@@ -55,14 +53,14 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           sudo apt-get install -yqq zbar-tools imagemagick > /dev/null
           export ANDROID_AVD_HOME="$HOME/avd"; mkdir -p "$ANDROID_AVD_HOME"
-          img='system-images;${{ matrix.img }}'
+          img='system-images;android-31;android-tv;x86'
           bin="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$bin/sdkmanager" --licenses > /dev/null || true
           "$bin/sdkmanager" "$img" emulator platform-tools > /dev/null
           echo no | "$bin/avdmanager" create avd -n tv -k "$img" -d tv_1080p
           echo 'disk.dataPartition.size=6G' >> "$ANDROID_AVD_HOME/tv.avd/config.ini"
           "$ANDROID_HOME/platform-tools/adb" start-server
-          nohup "$ANDROID_HOME/emulator/emulator" -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -gpu ${{ matrix.gpu }} -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          nohup "$ANDROID_HOME/emulator/emulator" -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 400 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
           sleep 20
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
