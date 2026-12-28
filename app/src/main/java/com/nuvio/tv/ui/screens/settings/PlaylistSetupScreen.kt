@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -88,6 +89,9 @@ private fun PlaylistSetup(viewModel: LiveTvSettingsViewModel, onDone: () -> Unit
     val phone = rememberAddFromPhone(viewModel)
     val failed = playlists.firstOrNull { it.neverLoaded }
     var form by remember { mutableStateOf<PlaylistKind?>(null) }
+    // Left out of the "Added" line: what came from the phone before a playlist was removed again.
+    var forgotten by remember { mutableIntStateOf(0) }
+    val added = phone.added.drop(forgotten)
     val formsFocus = remember { FocusRequester() }
     val continueFocus = remember { FocusRequester() }
 
@@ -125,20 +129,25 @@ private fun PlaylistSetup(viewModel: LiveTvSettingsViewModel, onDone: () -> Unit
         ) {
             SetupCard(stringResource(R.string.playlist_setup_phone), Modifier.weight(1.6f)) { PhoneCode(phone) }
             SetupCard(stringResource(R.string.playlist_setup_remote), Modifier.weight(1f)) {
+                // Room for the focused button to grow inside the card.
+                val button = Modifier.fillMaxWidth().padding(horizontal = NuvioTheme.spacing.sm)
                 SettingsDialogActionButton(
                     text = stringResource(R.string.iptv_settings_add_m3u_playlist),
                     onClick = { form = PlaylistKind.M3U },
-                    modifier = Modifier.fillMaxWidth().focusRequester(formsFocus)
+                    primary = true,
+                    modifier = button.focusRequester(formsFocus)
                 )
                 SettingsDialogActionButton(
                     text = stringResource(R.string.iptv_settings_add_xtream_codes_login),
                     onClick = { form = PlaylistKind.XTREAM },
-                    modifier = Modifier.fillMaxWidth()
+                    primary = true,
+                    modifier = button
                 )
                 SettingsDialogActionButton(
                     text = stringResource(R.string.iptv_settings_add_stalker_ministra_portal),
                     onClick = { form = PlaylistKind.STALKER },
-                    modifier = Modifier.fillMaxWidth()
+                    primary = true,
+                    modifier = button
                 )
             }
         }
@@ -149,8 +158,8 @@ private fun PlaylistSetup(viewModel: LiveTvSettingsViewModel, onDone: () -> Unit
             verticalArrangement = Arrangement.Center
         ) {
             if (playlists.isEmpty() && !phone.noNetwork) StatusLine(
-                if (phone.added.isEmpty()) stringResource(R.string.iptv_settings_waiting_for_your_phone_you_can_add_more)
-                else stringResource(R.string.iptv_settings_added_items, phone.added.joinToString(" · "))
+                if (added.isEmpty()) stringResource(R.string.iptv_settings_waiting_for_your_phone_you_can_add_more)
+                else stringResource(R.string.iptv_settings_added_items, added.joinToString(" · "))
             )
             // The newest two; one that failed is always among them.
             (listOfNotNull(failed) + playlists.asReversed().filter { it !== failed }).take(2).forEach {
@@ -162,6 +171,7 @@ private fun PlaylistSetup(viewModel: LiveTvSettingsViewModel, onDone: () -> Unit
                 text = stringResource(R.string.playlist_setup_try_again),
                 onClick = {
                     viewModel.removePlaylist(failed.id)
+                    forgotten = phone.added.size
                     // Its "couldn't update" notice would otherwise wait for Home and show there.
                     LiveTvNotice.current.value?.let(LiveTvNotice::clear)
                 }
