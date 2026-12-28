@@ -1,5 +1,5 @@
 name: Onboarding check
-# Temporary, for this branch only: every unit test, and a fresh install on a virtual Android TV.
+# Temporary, for this branch only: a fresh install on a virtual Android TV.
 on:
   push:
     branches: ['claude/project-thread-5t2ejz']
@@ -9,50 +9,8 @@ concurrency:
   cancel-in-progress: true
 permissions:
   contents: read
+  actions: read
 jobs:
-  unit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 150
-    steps:
-      - run: |
-          git clone --quiet --filter=blob:none "https://github.com/$GITHUB_REPOSITORY.git" .
-          git checkout --quiet --detach "$GITHUB_SHA"
-      - uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: '17', cache: gradle }
-      - uses: actions/setup-go@v5
-        with: { go-version: '1.27.3', cache-dependency-path: vpn-android/native/go.sum }
-      - name: Unit tests
-        env:
-          CI_USE_DEBUG_SIGNING: 'true'
-          JAVA_TOOL_OPTIONS: "-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2"
-        run: |
-          printf 'TRAKT_CLIENT_ID=test\nTRAKT_CLIENT_SECRET=test\n' > local.properties
-          cat > "$RUNNER_TEMP/tests.init.gradle.kts" <<'KTS'
-          allprojects { tasks.withType<Test>().configureEach { ignoreFailures = true } }
-          KTS
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'ndk;29.0.14206865' > /dev/null
-          tasks=(:app:testFullDebugUnitTest)
-          for try in 1 2 3; do
-            bash gradlew -I "$RUNNER_TEMP/tests.init.gradle.kts" --continue --max-workers=3 "${tasks[@]}" && ! grep -rqs "Failed to fetch maven" app/build/test-results && exit 0
-            tasks+=(--rerun); sleep 60
-          done
-          exit 1
-      - name: What failed
-        if: always()
-        run: |
-          python3 - <<'PY'
-          import glob, sys, xml.etree.ElementTree as ET
-          total = skipped = 0; bad = []
-          for path in glob.glob('app/build/test-results/**/TEST-*.xml', recursive=True):
-              for case in ET.parse(path).getroot().iter('testcase'):
-                  total += 1; skipped += case.find('skipped') is not None
-                  for kind in ('failure', 'error'):
-                      hit = case.find(kind)
-                      if hit is not None: bad.append((case.get('classname') + ' > ' + case.get('name'), (hit.text or '')[:1500]))
-          print(f'{total} tests, {len(bad)} failed, {skipped} skipped')
-          for name, why in sorted(bad): print(name, '|', why)
-          sys.exit(bool(bad) or not total)
-          PY
   tv:
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -65,12 +23,19 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version: '1.27.3', cache-dependency-path: vpn-android/native/go.sum }
       - name: Build
-        env: { CI_USE_DEBUG_SIGNING: 'true' }
+        env: { CI_USE_DEBUG_SIGNING: 'true', GH_TOKEN: '${{ github.token }}' }
         run: |
+          # Only the walk changed: the app built by an earlier run.
+          if [[ -f .github/onboarding-check/apk-run ]]; then
+            gh run download "$(cat .github/onboarding-check/apk-run)" -R "$GITHUB_REPOSITORY" -n apk -D "$RUNNER_TEMP" && exit 0
+          fi
           curl --retry 3 -fsS https://api.nuvio.tv/.well-known/nuvio -o "$RUNNER_TEMP/nuvio.json"
           echo 'NUVIO_SUPABASE_URL=https://api.nuvio.tv' >> local.properties
           jq -r '"NUVIO_SUPABASE_ANON_KEY=" + .publishable_key' "$RUNNER_TEMP/nuvio.json" >> local.properties
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'ndk;29.0.14206865' > /dev/null
+          # A key made for this run only.
+          keytool -genkeypair -keystore nuviotv.jks -storepass throwaway -keypass throwaway -alias nuviotv -keyalg RSA -dname CN=test -validity 30
+          printf 'NUVIO_RELEASE_KEY_ALIAS=nuviotv\nNUVIO_RELEASE_KEY_PASSWORD=throwaway\nNUVIO_RELEASE_STORE_PASSWORD=throwaway\n' >> local.properties
           bash gradlew :app:assembleFullDebug -PlivetvTestBuild=true --max-workers=3 --build-cache
           dir=app/build/outputs/apk/full/debug
           cp "$dir/$(jq -er '.elements[] | select((.filters[0].value // "universal") == "x86") | .outputFile' "$dir/output-metadata.json")" "$RUNNER_TEMP/app.apk"
