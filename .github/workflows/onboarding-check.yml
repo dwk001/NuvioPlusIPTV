@@ -13,7 +13,15 @@ permissions:
 jobs:
   tv:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { id: a, img: 'android-34;android-tv;x86', gpu: swiftshader_indirect }
+          - { id: b, img: 'android-34;android-tv;x86', gpu: swangle_indirect }
+          - { id: c, img: 'android-31;android-tv;x86', gpu: swiftshader_indirect }
+          - { id: d, img: 'android-34;google_apis;x86_64', gpu: swiftshader_indirect }
     steps:
       - run: |
           git clone --quiet --filter=blob:none "https://github.com/$GITHUB_REPOSITORY.git" .
@@ -47,29 +55,34 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           sudo apt-get install -yqq zbar-tools imagemagick > /dev/null
           export ANDROID_AVD_HOME="$HOME/avd"; mkdir -p "$ANDROID_AVD_HOME"
-          img='system-images;android-34;android-tv;x86'
+          img='system-images;${{ matrix.img }}'
           bin="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes | "$bin/sdkmanager" --licenses > /dev/null || true
           "$bin/sdkmanager" "$img" emulator platform-tools > /dev/null
           echo no | "$bin/avdmanager" create avd -n tv -k "$img" -d tv_1080p
           echo 'disk.dataPartition.size=6G' >> "$ANDROID_AVD_HOME/tv.avd/config.ini"
           "$ANDROID_HOME/platform-tools/adb" start-server
-          nohup "$ANDROID_HOME/emulator/emulator" -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          nohup "$ANDROID_HOME/emulator/emulator" -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -gpu ${{ matrix.gpu }} -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
           timeout 400 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
           sleep 20
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
       - name: Walk through a fresh install
+        timeout-minutes: 15
         run: bash .github/onboarding-check/walk.sh "$RUNNER_TEMP/app.apk" out com.nuvio.livetv
+      - name: What the virtual TV said
+        if: always()
+        run: tail -40 "$RUNNER_TEMP/emulator.log"; pgrep -af qemu || echo "the virtual TV is gone"; sudo dmesg | grep -iE "oom|killed|segfault|trap" | tail
       - name: The pictures, small, in the log
         if: always()
         run: |
           for f in out/*.png; do
+            [[ -s "$f" ]] || continue
             convert "$f" -resize 1280x -quality 72 small.jpg
             base64 -w 4000 small.jpg | sed "s|^|IMG $(basename "$f" .png) |"
           done
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: tv, path: out, retention-days: 5 }
+        with: { name: 'tv-${{ matrix.id }}', path: out, retention-days: 5 }
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: apk, path: '${{ runner.temp }}/app.apk', retention-days: 5, compression-level: 0 }
+        with: { name: 'apk-${{ matrix.id }}', path: '${{ runner.temp }}/app.apk', retention-days: 5, compression-level: 0 }

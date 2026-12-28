@@ -3,8 +3,9 @@
 set -uo pipefail
 apk=$1 out=$2 app=$3
 mkdir -p "$out/web"
+adb() { timeout 90 "$(type -P adb)" "$@"; } # a virtual TV that died must not hang the walk
 fail() { echo "::error::$*"; adb logcat -d > "$out/logcat.txt"; grep -A25 -E "FATAL EXCEPTION|ANR in" "$out/logcat.txt" | head -60; exit 1; }
-shot() { adb exec-out screencap -p > "$out/$1.png"; echo "shot $1"; }
+shot() { adb exec-out screencap -p > "$out/$1.png" || fail "the virtual TV is gone at $1"; echo "$(date +%T) shot $1"; }
 key() { for k in "$@"; do adb shell input keyevent "$k"; sleep 1; done; }
 code() { zbarimg --raw -q "$out/$1.png"; }
 open() { adb shell monkey -p "$app" -c android.intent.category.LEANBACK_LAUNCHER 1 | tail -1; }
@@ -19,6 +20,7 @@ PY
 (cd "$out/web" && exec python3 -m http.server 8099) > "$out/web.log" 2>&1 &
 
 adb install -g "$apk" || fail "install"
+adb shell settings put system screen_off_timeout 1800000
 adb logcat -c
 open; sleep 25; shot 01-sign-in
 key DPAD_RIGHT; shot 02-sign-in-continue-focused
