@@ -1,0 +1,103 @@
+name: Onboarding check
+# Temporary, for this branch only: every unit test, and a fresh install on a virtual Android TV.
+on:
+  push:
+    branches: ['claude/project-thread-5t2ejz']
+    paths: ['.github/workflows/onboarding-check.yml', '.github/onboarding-check/**']
+concurrency:
+  group: onboarding-check
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - run: |
+          git clone --quiet --filter=blob:none "https://github.com/$GITHUB_REPOSITORY.git" .
+          git checkout --quiet --detach "$GITHUB_SHA"
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17', cache: gradle }
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.27.3', cache-dependency-path: vpn-android/native/go.sum }
+      - name: Unit tests
+        env:
+          CI_USE_DEBUG_SIGNING: 'true'
+          JAVA_TOOL_OPTIONS: "-Drobolectric.dependency.repo.url=https://repo.maven.apache.org/maven2"
+        run: |
+          printf 'TRAKT_CLIENT_ID=test\nTRAKT_CLIENT_SECRET=test\n' > local.properties
+          cat > "$RUNNER_TEMP/tests.init.gradle.kts" <<'KTS'
+          allprojects { tasks.withType<Test>().configureEach { ignoreFailures = true } }
+          KTS
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'ndk;29.0.14206865' > /dev/null
+          tasks=(:app:testFullDebugUnitTest)
+          for try in 1 2 3; do
+            bash gradlew -I "$RUNNER_TEMP/tests.init.gradle.kts" --continue --max-workers=3 "${tasks[@]}" && ! grep -rqs "Failed to fetch maven" app/build/test-results && exit 0
+            tasks+=(--rerun); sleep 60
+          done
+          exit 1
+      - name: What failed
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, sys, xml.etree.ElementTree as ET
+          total = skipped = 0; bad = []
+          for path in glob.glob('app/build/test-results/**/TEST-*.xml', recursive=True):
+              for case in ET.parse(path).getroot().iter('testcase'):
+                  total += 1; skipped += case.find('skipped') is not None
+                  for kind in ('failure', 'error'):
+                      hit = case.find(kind)
+                      if hit is not None: bad.append((case.get('classname') + ' > ' + case.get('name'), (hit.text or '')[:1500]))
+          print(f'{total} tests, {len(bad)} failed, {skipped} skipped')
+          for name, why in sorted(bad): print(name, '|', why)
+          sys.exit(bool(bad) or not total)
+          PY
+  tv:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - run: |
+          git clone --quiet --filter=blob:none "https://github.com/$GITHUB_REPOSITORY.git" .
+          git checkout --quiet --detach "$GITHUB_SHA"
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17', cache: gradle }
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.27.3', cache-dependency-path: vpn-android/native/go.sum }
+      - name: Build
+        env: { CI_USE_DEBUG_SIGNING: 'true' }
+        run: |
+          curl --retry 3 -fsS https://api.nuvio.tv/.well-known/nuvio -o "$RUNNER_TEMP/nuvio.json"
+          echo 'NUVIO_SUPABASE_URL=https://api.nuvio.tv' >> local.properties
+          jq -r '"NUVIO_SUPABASE_ANON_KEY=" + .publishable_key' "$RUNNER_TEMP/nuvio.json" >> local.properties
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'cmake;3.22.1' 'ndk;29.0.14206865' > /dev/null
+          bash gradlew :app:assembleFullDebug -PlivetvTestBuild=true --max-workers=3 --build-cache
+          dir=app/build/outputs/apk/full/debug
+          cp "$dir/$(jq -er '.elements[] | select((.filters[0].value // "universal") == "x86") | .outputFile' "$dir/output-metadata.json")" "$RUNNER_TEMP/app.apk"
+          ls -l "$RUNNER_TEMP/app.apk"
+          bash gradlew --stop
+      - name: Start Android TV
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get install -yqq zbar-tools > /dev/null
+          export ANDROID_AVD_HOME="$HOME/avd"; mkdir -p "$ANDROID_AVD_HOME"
+          img='system-images;android-34;android-tv;x86'
+          bin="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes | "$bin/sdkmanager" --licenses > /dev/null || true
+          "$bin/sdkmanager" "$img" emulator platform-tools > /dev/null
+          echo no | "$bin/avdmanager" create avd -n tv -k "$img" -d tv_1080p
+          echo 'disk.dataPartition.size=6G' >> "$ANDROID_AVD_HOME/tv.avd/config.ini"
+          "$ANDROID_HOME/platform-tools/adb" start-server
+          nohup "$ANDROID_HOME/emulator/emulator" -avd tv -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          timeout 400 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -40 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          sleep 20
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - name: Walk through a fresh install
+        run: bash .github/onboarding-check/walk.sh "$RUNNER_TEMP/app.apk" out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: tv, path: out, retention-days: 5 }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: apk, path: '${{ runner.temp }}/app.apk', retention-days: 5, compression-level: 0 }
