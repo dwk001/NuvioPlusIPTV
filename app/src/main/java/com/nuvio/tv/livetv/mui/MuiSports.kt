@@ -1949,6 +1949,7 @@ private fun MyRows(
                     prefetchStrategy = remember { LazyListPrefetchStrategy(nestedPrefetchItemCount = SPORTS_NESTED_PREFETCH) },
                 )
                 val details = artwork.rowDetails(listState, row.key, rowState)
+                val useStrip = useGameStrip()
                 val startReq = remember(row.key) { androidx.compose.ui.focus.FocusRequester() }
                 var rowFocused by remember { mutableStateOf(false) }
                 var browsed by remember(row.key) { mutableStateOf(false) }
@@ -1963,13 +1964,33 @@ private fun MyRows(
                 }
                 // A game finishing (or the row's games updating) while you're not in the row moves it on to the current game,
                 // until you've moved along the row yourself.
-                LaunchedEffect(start) { if (!rowFocused && !browsed && rowState.firstVisibleItemIndex != start) rowState.scrollToItem(start) }
-                if (useGameStrip()) {
+                // Keyed on the game, not its position: this week's games can load after next week's and push the card
+                // on screen along while [start] keeps the same number.
+                val startId = row.events.getOrNull(start)?.id
+                var openedOn by androidx.compose.runtime.saveable.rememberSaveable(row.key) { mutableStateOf(startId) }
+                val rowFocus = androidx.compose.runtime.rememberCoroutineScope()
+                LaunchedEffect(startId) {
+                    val before = openedOn
+                    openedOn = startId
+                    // The row has to be laid out with the new games before it can say which card it shows.
+                    androidx.compose.runtime.withFrameNanos { }
+                    if (!useStrip && row.earlierGameArrived(before, rowState.firstVisibleItemIndex, start)) {
+                        // Still on the card it opened on: move to the earlier game, taking the highlight along.
+                        val highlighted = rowFocused
+                        rowState.scrollToItem(start)
+                        // Its own job: moving the highlight must not be cut short by the next change of games.
+                        if (highlighted) rowFocus.launch { muiTakeFocus(startReq, firstDelayMs = 0L) }
+                    } else if (!rowFocused && !browsed && rowState.firstVisibleItemIndex != start) rowState.scrollToItem(start)
+                }
+                if (useStrip) {
                     val cursor = rememberGameStripCursor(row.key, row.events, start)
                     var placed by remember { mutableStateOf(start) }
+                    var placedId by androidx.compose.runtime.saveable.rememberSaveable(row.key) { mutableStateOf(startId) }
                     // A game finishing moves the row on, until you've moved along it yourself.
-                    LaunchedEffect(start) {
-                        if (!rowFocused && !browsed && cursor.index == placed && start in row.events.indices) {
+                    LaunchedEffect(startId) {
+                        val earlier = row.earlierGameArrived(placedId, row.events.indexOfFirst { it.id == cursor.id }, start)
+                        placedId = startId
+                        if (start in row.events.indices && (earlier || (!rowFocused && !browsed && cursor.index == placed))) {
                             cursor.index = start
                             cursor.id = row.events[start].id
                         }

@@ -34,6 +34,14 @@ internal class SportsRow(
         return if (i >= 0) i else events.size - 1
     }
 
+    /**
+     * True when the game a row was opened on ([openedOn]) is still the one shown ([at]) but is no longer where the
+     * row should open: games from before it ([start]) have come in since. A league row keeps a fixed number of
+     * results, so [start] itself can stay the same number while the game at it changes.
+     */
+    fun earlierGameArrived(openedOn: String?, at: Int, start: Int): Boolean =
+        openedOn != null && at > start && events.getOrNull(at)?.id == openedOn
+
     /** The result pill excludes the opening card. Avoid copying the entire past schedule. */
     fun lastResultBefore(start: Int): SportsEvent? {
         for (index in start - 1 downTo 0) {
